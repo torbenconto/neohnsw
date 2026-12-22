@@ -13,5 +13,21 @@ add_library(neohnsw
 target_include_directories(neohnsw PUBLIC include)
 target_compile_options(neohnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 
-# add_executable(test_io tests/test_io.cpp)
-# target_link_libraries(test_io PRIVATE neohnsw)
+include(FetchContent)
+FetchContent_Declare(
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG        v1.18.0
+    GIT_SHALLOW    TRUE
+)
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+enable_testing()
+
+add_executable(test_io tests/test_io.cpp)
+target_link_libraries(test_io PRIVATE neohnsw GTest::gtest_main)
+target_compile_options(test_io PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+
+include(GoogleTest)
+gtest_discover_tests(test_io)

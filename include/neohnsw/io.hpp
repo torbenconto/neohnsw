@@ -28,9 +28,9 @@ struct VectorDataset
 template <Int32OrFloat32 T>
 [[nodiscard]] auto load_xvecs(const std::string_view path, std::size_t max_rows = 0) -> std::expected<VectorDataset<T>, IOError>;
 
-template auto load_xvecs<float>(std::string_view, std::size_t)
+extern template auto load_xvecs<float>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<float>, IOError>;
-template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
+extern template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<std::int32_t>, IOError>;
 
 } // namespace neohnsw

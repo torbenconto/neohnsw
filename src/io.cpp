@@ -57,5 +57,9 @@ auto load_xvecs(const std::string_view path, std::size_t max_rows) -> std::expec
     return dataset;
 }
 
+template auto load_xvecs<float>(std::string_view, std::size_t)
+    -> std::expected<VectorDataset<float>, IOError>;
+template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
+    -> std::expected<VectorDataset<std::int32_t>, IOError>;
 
 } // namespace neohnsw
