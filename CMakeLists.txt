@@ -13,12 +13,26 @@ add_library(neohnsw
     include/neohnsw/search_context.hpp
     src/search_context.cpp
     src/distance_scalar.cpp
+    src/distance_simd.cpp
     include/neohnsw/brute_force.hpp
     include/neohnsw/distance.hpp
 )
 
 target_include_directories(neohnsw PUBLIC include)
 target_compile_options(neohnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+
+option(NEOHNSW_ENABLE_SIMD "Use hardware SIMD kernels when available" ON)
+if(NOT NEOHNSW_ENABLE_SIMD)
+    target_compile_definitions(neohnsw PRIVATE NEOHNSW_DISABLE_SIMD)
+endif()
+
+add_executable(bench_search EXCLUDE_FROM_ALL benchmarks/bench_search.cpp)
+target_link_libraries(bench_search PRIVATE neohnsw)
+
+option(BUILD_TESTING "Build the neohnsw test suite" ON)
+if(NOT BUILD_TESTING)
+    return()
+endif()
 
 include(FetchContent)
 FetchContent_Declare(
@@ -33,6 +47,7 @@ FetchContent_MakeAvailable(googletest)
 enable_testing()
 
 add_executable(test_io tests/test_io.cpp)
+target_include_directories(test_io PRIVATE src)
 target_link_libraries(test_io PRIVATE neohnsw GTest::gtest_main)
 target_compile_options(test_io PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 
@@ -56,6 +71,9 @@ gtest_discover_tests(test_brute_force)
 
 add_executable(test_distance tests/test_distance.cpp)
 target_link_libraries(test_distance PRIVATE neohnsw GTest::gtest_main)
+if(NOT NEOHNSW_ENABLE_SIMD)
+    target_compile_definitions(test_distance PRIVATE NEOHNSW_DISABLE_SIMD)
+endif()
 target_compile_options(test_distance PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 gtest_discover_tests(test_distance)
 

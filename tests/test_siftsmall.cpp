@@ -12,7 +12,8 @@
 namespace neohnsw {
 namespace {
 
-TEST(SiftSmallTest, RecallAt10)
+template <DistanceMetric Metric>
+void verify_recall_at_10()
 {
     constexpr std::size_t k = 10;
     const std::filesystem::path dataset_dir{NEOHNSW_SIFTSMALL_DIR};
@@ -36,7 +37,7 @@ TEST(SiftSmallTest, RecallAt10)
     ASSERT_EQ(truth->count, queries->count);
     ASSERT_GE(truth->dim, k);
 
-    auto index = BruteForceIndex<L2Scalar>::create(base->dim);
+    auto index = BruteForceIndex<Metric>::create(base->dim);
     auto context = SearchContext::create(base->dim);
     ASSERT_TRUE(index.has_value());
     ASSERT_TRUE(context.has_value());
@@ -67,8 +68,18 @@ TEST(SiftSmallTest, RecallAt10)
     }
 
     const auto recall = static_cast<double>(total_hits) / static_cast<double>(queries->count * k);
-    RecordProperty("recall_at_10", std::to_string(recall));
+    ::testing::Test::RecordProperty("recall_at_10", std::to_string(recall));
     EXPECT_DOUBLE_EQ(recall, 1.0);
+}
+
+TEST(SiftSmallTest, RecallAt10)
+{
+    verify_recall_at_10<L2Scalar>();
+}
+
+TEST(SiftSmallTest, SimdRecallAt10)
+{
+    verify_recall_at_10<L2Simd>();
 }
 
 } // namespace

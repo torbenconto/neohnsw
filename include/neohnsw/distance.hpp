@@ -9,6 +9,10 @@ namespace neohnsw {
 [[nodiscard]] auto l2_squared_scalar(
     const float* a, const float* b, std::size_t dim) noexcept -> float;
 
+// Nonempty inputs must be 64-byte aligned and padded to a multiple of 16 floats.
+[[nodiscard]] auto l2_squared_simd(
+    const float* a, const float* b, std::size_t padded_dim) noexcept -> float;
+
 // Smaller distances rank closer.
 template <typename M>
 concept DistanceMetric = requires(const float* a, const float* b, std::size_t dim) {
@@ -21,6 +25,22 @@ struct L2Scalar {
     }
 };
 
+struct L2Simd {
+    // Resolve once per scan. The returned kernel has the same input requirements as compute().
+    [[nodiscard]] static auto kernel() noexcept -> decltype(&l2_squared_simd);
+
+    static auto compute(const float* a, const float* b, std::size_t padded_dim) noexcept -> float {
+        return l2_squared_simd(a, b, padded_dim);
+    }
+};
+
 static_assert(DistanceMetric<L2Scalar>);
+static_assert(DistanceMetric<L2Simd>);
+
+namespace detail {
+
+[[nodiscard]] auto l2_squared_precise(const float* a, const float* b, std::size_t dim) noexcept -> float;
+
+} // namespace detail
 
 } // namespace neohnsw

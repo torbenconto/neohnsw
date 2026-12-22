@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <neohnsw/io.hpp>
 
+#include "xvecs_reader.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <span>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -142,6 +145,18 @@ TEST_F(XvecsIOTest, TruncatedVectorReturnsMalformedError) {
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error(), IOError::MalformedFileError);
+}
+
+TEST_F(XvecsIOTest, RejectsShortReadsAfterSizeCheck) {
+    constexpr std::array<std::int32_t, 6> rows{2, 10, 20, 2, 30, 40};
+    const std::string bytes{reinterpret_cast<const char*>(rows.data()), sizeof(rows)};
+    for (std::size_t available = 0; available < bytes.size(); ++available) {
+        SCOPED_TRACE(available);
+        std::istringstream input{bytes.substr(0, available)};
+        const auto result = detail::read_xvecs<std::int32_t>(input, bytes.size(), 0);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error(), IOError::MalformedFileError);
+    }
 }
 
 TEST_F(XvecsIOTest, InconsistentRowDimReturnsMalformedError) {

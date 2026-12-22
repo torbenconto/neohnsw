@@ -17,6 +17,30 @@
 
 namespace neohnsw {
 
+namespace detail {
+
+// Widen the heap cutoff for rounding in the subtraction, square and up to dim additions.
+// Keep subnormal terms and disable pruning if the relative error bound is uninformative.
+inline auto l2_pruning_cutoff(float worst, std::size_t dim) noexcept -> float
+{
+    const float steps = static_cast<float>(dim) + 4.0f;
+    const float error = steps * std::numeric_limits<float>::epsilon();
+    if (error >= 1.0f)
+        return std::numeric_limits<float>::infinity();
+    return (worst + steps * std::numeric_limits<float>::min()) / (1.0f - error);
+}
+
+template <DistanceMetric Metric>
+auto distance_kernel() noexcept
+{
+    if constexpr (std::same_as<Metric, L2Simd>)
+        return L2Simd::kernel();
+    else
+        return [](const float* a, const float* b, std::size_t dim) { return Metric::compute(a, b, dim); };
+}
+
+} // namespace detail
+
 template <DistanceMetric Metric>
 class BruteForceIndex {
 public:
@@ -61,7 +85,8 @@ public:
         return {};
     }
 
-    // Equal distances are ordered by increasing InternalId.
+    // Built-in L2 metrics rescore contenders in double before rounding to float.
+    // Equal returned distances are ordered by increasing InternalId.
     [[nodiscard]] auto search(std::span<const float> query,
                               std::size_t k,
                               SearchContext& ctx) const
@@ -84,20 +109,38 @@ public:
         heap.reserve(limit);
         const float* q = *prepared;
         const std::size_t padded_dim = store_.padded_dim();
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto id = static_cast<InternalId>(i);
-            const float distance = Metric::compute(q, store_.get(id), padded_dim);
-            const Candidate candidate{
-                std::isnan(distance) ? std::numeric_limits<float>::infinity() : distance, id,
-            };
+        const auto compute = detail::distance_kernel<Metric>();
+        constexpr bool is_l2 = std::same_as<Metric, L2Scalar> || std::same_as<Metric, L2Simd>;
+        float cutoff = std::numeric_limits<float>::infinity();
+        std::size_t i = 0;
+        while (i < count) {
+            const auto end = i + std::min(VectorStore::vectorsPerPage, count - i);
+            const float* row = store_.get(static_cast<InternalId>(i));
+            for (; i < end; ++i, row += padded_dim) {
+                float distance;
+                if constexpr (is_l2) {
+                    if (heap.size() == limit && compute(q, row, padded_dim) > cutoff)
+                        continue;
+                    distance = detail::l2_squared_precise(q, row, padded_dim);
+                } else {
+                    distance = compute(q, row, padded_dim);
+                }
 
-            if (heap.size() < limit) {
-                heap.push_back(candidate);
+                const Candidate candidate{
+                    std::isnan(distance) ? std::numeric_limits<float>::infinity() : distance,
+                    static_cast<InternalId>(i),
+                };
+                if (heap.size() < limit) {
+                    heap.push_back(candidate);
+                } else {
+                    if (!(candidate < heap.front()))
+                        continue;
+                    std::pop_heap(heap.begin(), heap.end());
+                    heap.back() = candidate;
+                }
                 std::push_heap(heap.begin(), heap.end());
-            } else if (candidate < heap.front()) {
-                std::pop_heap(heap.begin(), heap.end());
-                heap.back() = candidate;
-                std::push_heap(heap.begin(), heap.end());
+                if constexpr (is_l2)
+                    cutoff = detail::l2_pruning_cutoff(heap.front().distance, padded_dim);
             }
         }
 

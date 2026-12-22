@@ -1,6 +1,7 @@
 #include <neohnsw/store.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -9,8 +10,7 @@ namespace neohnsw {
 
     auto VectorStore::create(std::size_t dim, bool normalize) -> std::expected<VectorStore, IndexError>
     {
-        constexpr auto max_page_floats =
-            std::numeric_limits<std::size_t>::max() / sizeof(float) / vectorsPerPage;
+        constexpr auto max_page_floats = maxFloatCount / vectorsPerPage;
         constexpr auto max_dim = max_page_floats - max_page_floats % simdFloatAlign;
 
         if (dim == 0 || dim > max_dim)
@@ -27,6 +27,16 @@ namespace neohnsw {
         if (!std::in_range<InternalId>(count_) || count_ == std::numeric_limits<std::size_t>::max())
             return std::unexpected(IndexError::IdExhaustedError);
 
+        double inverse_norm = 1.0;
+        if (normalize_) {
+            double squared_norm = 0.0;
+            for (const double value : vec)
+                squared_norm += value * value;
+            if (squared_norm == 0.0 || !std::isfinite(squared_norm))
+                return std::unexpected(IndexError::InvalidVectorError);
+            inverse_norm = 1.0 / std::sqrt(squared_norm);
+        }
+
         const std::size_t page_idx = count_ >> pageShift;
         const std::size_t slot = count_ & pageMask;
         const auto id = static_cast<InternalId>(count_);
@@ -38,7 +48,13 @@ namespace neohnsw {
 
         float* dest = pages_[page_idx].get() + slot * padded_dim_;
 
-        std::memcpy(dest, vec.data(), dim_ * sizeof(float));
+        if (normalize_) {
+            std::transform(vec.begin(), vec.end(), dest, [inverse_norm](float value) {
+                return static_cast<float>(value * inverse_norm);
+            });
+        } else {
+            std::memcpy(dest, vec.data(), dim_ * sizeof(float));
+        }
 
         std::fill(dest + dim_, dest + padded_dim_, 0.0f);
 

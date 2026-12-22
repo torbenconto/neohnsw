@@ -8,13 +8,20 @@
 #include <limits>
 #include <random>
 #include <utility>
+#include <vector>
 
 namespace neohnsw {
 namespace {
 
-TEST(BruteForceIndexTest, ReturnsNearestExternalIdsInDistanceOrder)
+template <typename Metric>
+class BruteForceL2Test : public ::testing::Test {};
+
+using L2Metrics = ::testing::Types<L2Scalar, L2Simd>;
+TYPED_TEST_SUITE(BruteForceL2Test, L2Metrics);
+
+TYPED_TEST(BruteForceL2Test, ReturnsNearestExternalIdsInDistanceOrder)
 {
-    auto index = BruteForceIndex<L2Scalar>::create(3);
+    auto index = BruteForceIndex<TypeParam>::create(3);
     auto ctx = SearchContext::create(3);
     ASSERT_TRUE(index.has_value());
     ASSERT_TRUE(ctx.has_value());
@@ -54,12 +61,12 @@ TEST(BruteForceIndexTest, ReturnsNearestExternalIdsInDistanceOrder)
     EXPECT_FLOAT_EQ((*all)[3].distance, 25.0f);
 }
 
-TEST(BruteForceIndexTest, MatchesFullSortAndReusesHeapAcrossQueries)
+TYPED_TEST(BruteForceL2Test, MatchesFullSortAndReusesHeapAcrossQueries)
 {
     constexpr std::size_t dim = 37;
     constexpr std::size_t count = 100;
     constexpr std::size_t k = 7;
-    auto index = BruteForceIndex<L2Scalar>::create(dim);
+    auto index = BruteForceIndex<TypeParam>::create(dim);
     auto ctx = SearchContext::create(dim);
     ASSERT_TRUE(index.has_value());
     ASSERT_TRUE(ctx.has_value());
@@ -109,17 +116,95 @@ TEST(BruteForceIndexTest, MatchesFullSortAndReusesHeapAcrossQueries)
     }
 }
 
-TEST(BruteForceIndexTest, ValidatesDimensionsAndForwardsContextErrors)
+TYPED_TEST(BruteForceL2Test, MatchesFullSortAcrossPageBoundaries)
 {
-    const auto zero = BruteForceIndex<L2Scalar>::create(0);
+    constexpr std::size_t dim = 37;
+    constexpr auto page = VectorStore::vectorsPerPage;
+    constexpr auto count = 2 * page + 1;
+    constexpr std::size_t k = 10;
+    auto index = BruteForceIndex<TypeParam>::create(dim);
+    auto ctx = SearchContext::create(dim);
+    ASSERT_TRUE(index.has_value());
+    ASSERT_TRUE(ctx.has_value());
+
+    std::mt19937 rng{72};
+    std::uniform_real_distribution<float> value{-1.0f, 1.0f};
+    std::vector<std::array<float, dim>> rows(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        std::ranges::generate(rows[i], [&] { return value(rng); });
+        ASSERT_TRUE(index->add(i, rows[i]).has_value());
+    }
+    for (const auto q : {std::size_t{0}, page - 1, page, 2 * page - 1, 2 * page}) {
+        SCOPED_TRACE(q);
+        std::vector<std::pair<float, std::size_t>> expected;
+        for (std::size_t i = 0; i < count; ++i) {
+            double distance = 0.0;
+            for (std::size_t j = 0; j < dim; ++j) {
+                const double diff = static_cast<double>(rows[q][j]) - rows[i][j];
+                distance += diff * diff;
+            }
+            expected.emplace_back(static_cast<float>(distance), i);
+        }
+        std::ranges::sort(expected);
+        const auto results = index->search(rows[q], k, *ctx);
+        ASSERT_TRUE(results.has_value());
+        ASSERT_EQ(results->size(), k);
+        for (std::size_t i = 0; i < k; ++i) {
+            EXPECT_EQ((*results)[i].id, expected[i].second);
+            EXPECT_EQ((*results)[i].distance, expected[i].first);
+        }
+    }
+}
+
+TYPED_TEST(BruteForceL2Test, ResolvesNearTiesBeforeHeapEviction)
+{
+    auto index = BruteForceIndex<TypeParam>::create(16);
+    auto ctx = SearchContext::create(16);
+    ASSERT_TRUE(index.has_value());
+    ASSERT_TRUE(ctx.has_value());
+    std::array<float, 16> farther{}, closer{};
+    farther[12] = closer[12] = 1.0f;
+    farther[0] = farther[8] = 0x1p-12f;
+    ASSERT_TRUE(index->add(0, farther).has_value());
+    ASSERT_TRUE(index->add(1, closer).has_value());
+    const auto result = index->search(std::array<float, 16>{}, 1, *ctx);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ(result->front().id, 1u);
+    EXPECT_EQ(result->front().distance, 1.0f);
+}
+
+TYPED_TEST(BruteForceL2Test, KeepsContenderWhenFloatSumOverestimatesDistance)
+{
+    auto index = BruteForceIndex<TypeParam>::create(25);
+    auto ctx = SearchContext::create(25);
+    ASSERT_TRUE(index.has_value());
+    ASSERT_TRUE(ctx.has_value());
+    std::array<float, 25> farther{}, closer{};
+    farther[0] = 1.0f + 0x1p-20f;
+    // The 24 small squares each round up when successively added to 1 in float.
+    closer.fill(0x1.000002p-12f);
+    closer[0] = 1.0f;
+    ASSERT_TRUE(index->add(0, farther).has_value());
+    ASSERT_TRUE(index->add(1, closer).has_value());
+    const auto result = index->search(std::array<float, 25>{}, 1, *ctx);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ(result->front().id, 1u);
+    EXPECT_EQ(result->front().distance, 1.0f + 12.0f * std::numeric_limits<float>::epsilon());
+}
+
+TYPED_TEST(BruteForceL2Test, ValidatesDimensionsAndForwardsContextErrors)
+{
+    const auto zero = BruteForceIndex<TypeParam>::create(0);
     ASSERT_FALSE(zero.has_value());
     EXPECT_EQ(zero.error(), IndexError::InvalidDimensionError);
 
-    const auto overflow = BruteForceIndex<L2Scalar>::create(std::numeric_limits<std::size_t>::max());
+    const auto overflow = BruteForceIndex<TypeParam>::create(std::numeric_limits<std::size_t>::max());
     ASSERT_FALSE(overflow.has_value());
     EXPECT_EQ(overflow.error(), IndexError::InvalidDimensionError);
 
-    auto index = BruteForceIndex<L2Scalar>::create(2);
+    auto index = BruteForceIndex<TypeParam>::create(2);
     auto ctx = SearchContext::create(2);
     auto wrong_ctx = SearchContext::create(3);
     ASSERT_TRUE(index.has_value());
@@ -152,9 +237,9 @@ TEST(BruteForceIndexTest, ValidatesDimensionsAndForwardsContextErrors)
     EXPECT_EQ(nearest->front().id, 2u);
 }
 
-TEST(BruteForceIndexTest, HandlesEmptyIndexAndZeroK)
+TYPED_TEST(BruteForceL2Test, HandlesEmptyIndexAndZeroK)
 {
-    auto index = BruteForceIndex<L2Scalar>::create(1);
+    auto index = BruteForceIndex<TypeParam>::create(1);
     auto ctx = SearchContext::create(1);
     ASSERT_TRUE(index.has_value());
     ASSERT_TRUE(ctx.has_value());
@@ -172,9 +257,9 @@ TEST(BruteForceIndexTest, HandlesEmptyIndexAndZeroK)
     EXPECT_TRUE(ctx->top_k_heap.empty());
 }
 
-TEST(BruteForceIndexTest, RanksNanDistanceAsInfinity)
+TYPED_TEST(BruteForceL2Test, RanksNanDistanceAsInfinity)
 {
-    auto index = BruteForceIndex<L2Scalar>::create(1);
+    auto index = BruteForceIndex<TypeParam>::create(1);
     auto ctx = SearchContext::create(1);
     ASSERT_TRUE(index.has_value());
     ASSERT_TRUE(ctx.has_value());

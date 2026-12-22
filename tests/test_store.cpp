@@ -5,10 +5,67 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <new>
 #include <utility>
 
 namespace neohnsw {
 namespace {
+
+TEST(AlignedFloatsTest, RejectsOverflowBeforeRoundingOrAllocating)
+{
+    constexpr auto max = std::numeric_limits<std::size_t>::max();
+    constexpr auto last_aligned = max - max % simdFloatAlign;
+    EXPECT_EQ(pad_dimension(last_aligned), last_aligned);
+#if defined(__cpp_exceptions)
+    EXPECT_THROW(pad_dimension(last_aligned + 1), std::bad_array_new_length);
+    EXPECT_THROW(pad_dimension(max), std::bad_array_new_length);
+    EXPECT_THROW(make_aligned_floats(max / sizeof(float) + 1), std::bad_array_new_length);
+#else
+    EXPECT_DEATH_IF_SUPPORTED(pad_dimension(last_aligned + 1), "");
+    EXPECT_DEATH_IF_SUPPORTED(make_aligned_floats(max / sizeof(float) + 1), "");
+#endif
+}
+
+TEST(VectorStoreTest, NormalizesWithoutChangingPaddingOrInput)
+{
+    auto store = VectorStore::create(2, true);
+    ASSERT_TRUE(store.has_value());
+    constexpr std::array row{3.0f, -4.0f};
+    const auto id = store->append(row);
+    ASSERT_TRUE(id.has_value());
+    const auto* stored = store->get(*id);
+    EXPECT_FLOAT_EQ(stored[0], 0.6f);
+    EXPECT_FLOAT_EQ(stored[1], -0.8f);
+    for (std::size_t i = row.size(); i < store->padded_dim(); ++i)
+        EXPECT_EQ(stored[i], 0.0f);
+
+    for (float value : {std::numeric_limits<float>::min(), std::numeric_limits<float>::max()}) {
+        const auto extreme = store->append(std::array{0.0f, value});
+        ASSERT_TRUE(extreme.has_value());
+        EXPECT_EQ(store->get(*extreme)[1], 1.0f);
+    }
+    auto raw = VectorStore::create(2);
+    ASSERT_TRUE(raw.has_value());
+    ASSERT_TRUE(raw->append(row).has_value());
+    EXPECT_EQ(raw->get(0)[0], 3.0f);
+    EXPECT_EQ(raw->get(0)[1], -4.0f);
+}
+
+TEST(VectorStoreTest, RejectsUndefinedNormalizationWithoutConsumingIds)
+{
+    auto store = VectorStore::create(2, true);
+    ASSERT_TRUE(store.has_value());
+    for (float value : {0.0f, std::numeric_limits<float>::infinity(),
+                        std::numeric_limits<float>::quiet_NaN()}) {
+        const auto result = store->append(std::array{value, 0.0f});
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error(), IndexError::InvalidVectorError);
+        EXPECT_EQ(store->size(), 0u);
+    }
+    const auto id = store->append(std::array{0.0f, 5.0f});
+    ASSERT_TRUE(id.has_value());
+    EXPECT_EQ(*id, 0u);
+}
 
 TEST(VectorStoreTest, RejectsInvalidDimensions)
 {
