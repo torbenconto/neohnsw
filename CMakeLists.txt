@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(neohnsw
     src/io.cpp
+    include/neohnsw/store.hpp
 )
 
 target_include_directories(neohnsw PUBLIC include)
