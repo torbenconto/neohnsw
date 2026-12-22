@@ -1,10 +1,13 @@
 #pragma once
 
-#include <cstddef>
-#include <vector>
 #include <neohnsw/types.hpp>
+
+#include <cassert>
+#include <cstddef>
 #include <expected>
+#include <memory>
 #include <span>
+#include <vector>
 
 namespace neohnsw {
 
@@ -20,7 +23,16 @@ public:
 
     [[nodiscard]] static auto create(std::size_t dim, bool normalize = false) -> std::expected<VectorStore, IndexError>;
     [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, IndexError>;
-    [[nodiscard]] auto get(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
+    [[nodiscard]] auto at(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
+
+    // Requires id < size().
+    [[nodiscard]] auto get(InternalId id) const noexcept -> const float*
+    {
+        assert(id < count_);
+        const std::size_t page_idx = id >> pageShift;
+        const std::size_t slot = id & pageMask;
+        return std::assume_aligned<cacheLineBytes>(pages_[page_idx].get() + slot * padded_dim_);
+    }
 
     [[nodiscard]] auto size() const noexcept -> std::size_t { return count_; }
     [[nodiscard]] auto dim() const noexcept -> std::size_t { return dim_; }

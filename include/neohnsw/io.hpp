@@ -24,7 +24,6 @@ struct VectorDataset
     std::vector<T> data; // Flat: vector i, element j is at data[i * dim + j]
 };
 
-// Factory for a VectorDataset
 template <Int32OrFloat32 T>
 [[nodiscard]] auto load_xvecs(const std::string_view path, std::size_t max_rows = 0) -> std::expected<VectorDataset<T>, IOError>;
 

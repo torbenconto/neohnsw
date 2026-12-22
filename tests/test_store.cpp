@@ -43,7 +43,7 @@ TEST(VectorStoreTest, RejectsWrongVectorLengthsAndInvalidIds)
     EXPECT_EQ(long_vec.error(), IndexError::DimensionMismatchError);
     EXPECT_EQ(store->size(), 0u);
 
-    const auto empty_lookup = store->get(0);
+    const auto empty_lookup = store->at(0);
     ASSERT_FALSE(empty_lookup.has_value());
     EXPECT_EQ(empty_lookup.error(), IndexError::InvalidIdError);
 
@@ -51,7 +51,11 @@ TEST(VectorStoreTest, RejectsWrongVectorLengthsAndInvalidIds)
     ASSERT_TRUE(id.has_value());
     EXPECT_EQ(*id, 0u);
 
-    const auto unwritten_slot = store->get(1);
+    const auto written_slot = store->at(*id);
+    ASSERT_TRUE(written_slot.has_value());
+    EXPECT_EQ(*written_slot, store->get(*id));
+
+    const auto unwritten_slot = store->at(1);
     ASSERT_FALSE(unwritten_slot.has_value());
     EXPECT_EQ(unwritten_slot.error(), IndexError::InvalidIdError);
 }
@@ -62,11 +66,10 @@ TEST(VectorStoreTest, KeepsAlignedRowsReadableAcrossPageGrowth)
     ASSERT_TRUE(store.has_value());
     ASSERT_TRUE(store->append(std::array{1.0f, 2.0f, 3.0f}).has_value());
 
-    const auto first = store->get(0);
-    ASSERT_TRUE(first.has_value());
-    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(*first) % cacheLineBytes, 0u);
+    const auto* first = store->get(0);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(first) % cacheLineBytes, 0u);
     for (std::size_t i = store->dim(); i < store->padded_dim(); ++i)
-        EXPECT_EQ((*first)[i], 0.0f);
+        EXPECT_EQ(first[i], 0.0f);
 
     for (std::size_t i = 1; i <= VectorStore::vectorsPerPage; ++i)
     {
@@ -75,15 +78,13 @@ TEST(VectorStoreTest, KeepsAlignedRowsReadableAcrossPageGrowth)
         EXPECT_EQ(*id, i);
     }
 
-    const auto first_after_growth = store->get(0);
-    ASSERT_TRUE(first_after_growth.has_value());
-    EXPECT_EQ(*first_after_growth, *first);
-    EXPECT_EQ((*first_after_growth)[0], 1.0f);
+    const auto* first_after_growth = store->get(0);
+    EXPECT_EQ(first_after_growth, first);
+    EXPECT_EQ(first_after_growth[0], 1.0f);
 
-    const auto next_page = store->get(static_cast<InternalId>(VectorStore::vectorsPerPage));
-    ASSERT_TRUE(next_page.has_value());
-    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(*next_page) % cacheLineBytes, 0u);
-    EXPECT_EQ((*next_page)[2], 6.0f);
+    const auto* next_page = store->get(static_cast<InternalId>(VectorStore::vectorsPerPage));
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(next_page) % cacheLineBytes, 0u);
+    EXPECT_EQ(next_page[2], 6.0f);
 }
 
 TEST(VectorStoreTest, MoveLeavesSourceEmptyAndReusable)
@@ -95,18 +96,16 @@ TEST(VectorStoreTest, MoveLeavesSourceEmptyAndReusable)
     VectorStore store{std::move(*source)};
     EXPECT_EQ(store.size(), 1u);
     EXPECT_EQ(source->size(), 0u);
-    EXPECT_FALSE(source->get(0).has_value());
+    EXPECT_FALSE(source->at(0).has_value());
 
     const auto reused_id = source->append(std::array{2.0f});
     ASSERT_TRUE(reused_id.has_value());
     EXPECT_EQ(*reused_id, 0u);
 
     store = std::move(*source);
-    const auto row = store.get(0);
-    ASSERT_TRUE(row.has_value());
-    EXPECT_EQ((*row)[0], 2.0f);
+    EXPECT_EQ(store.get(0)[0], 2.0f);
     EXPECT_EQ(source->size(), 0u);
-    EXPECT_FALSE(source->get(0).has_value());
+    EXPECT_FALSE(source->at(0).has_value());
 }
 
 } // namespace

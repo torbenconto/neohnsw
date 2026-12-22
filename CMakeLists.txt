@@ -12,6 +12,9 @@ add_library(neohnsw
     include/neohnsw/store.hpp
     include/neohnsw/search_context.hpp
     src/search_context.cpp
+    src/distance_scalar.cpp
+    include/neohnsw/brute_force.hpp
+    include/neohnsw/distance.hpp
 )
 
 target_include_directories(neohnsw PUBLIC include)
@@ -45,3 +48,13 @@ add_executable(test_search_context tests/test_search_context.cpp)
 target_link_libraries(test_search_context PRIVATE neohnsw GTest::gtest_main)
 target_compile_options(test_search_context PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 gtest_discover_tests(test_search_context)
+
+add_executable(test_brute_force tests/test_brute_force.cpp)
+target_link_libraries(test_brute_force PRIVATE neohnsw GTest::gtest_main)
+target_compile_options(test_brute_force PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+gtest_discover_tests(test_brute_force)
+
+add_executable(test_distance tests/test_distance.cpp)
+target_link_libraries(test_distance PRIVATE neohnsw GTest::gtest_main)
+target_compile_options(test_distance PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+gtest_discover_tests(test_distance)

@@ -31,7 +31,7 @@ struct Candidate {
     InternalId id;
 
     auto operator<(const Candidate& other) const noexcept -> bool {
-        return distance < other.distance;
+        return distance == other.distance ? id < other.id : distance < other.distance;
     }
 };
 

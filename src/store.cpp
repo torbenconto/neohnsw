@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
-#include <memory>
 #include <utility>
 
 namespace neohnsw {
@@ -47,15 +46,12 @@ namespace neohnsw {
         return id;
     }
 
-    auto VectorStore::get(InternalId id) const noexcept -> std::expected<const float*, IndexError>
+    auto VectorStore::at(InternalId id) const noexcept -> std::expected<const float*, IndexError>
     {
         if (id >= count_)
             return std::unexpected(IndexError::InvalidIdError);
 
-        const std::size_t page_idx = id >> pageShift;
-        const std::size_t slot = id & pageMask;
-
-        return std::assume_aligned<cacheLineBytes>(pages_[page_idx].get() + slot * padded_dim_);
+        return get(id);
     }
 
     VectorStore::VectorStore(std::size_t dim, bool normalize) noexcept
