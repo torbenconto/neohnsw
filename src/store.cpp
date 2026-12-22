@@ -8,25 +8,25 @@
 
 namespace neohnsw {
 
-    auto VectorStore::create(std::size_t dim, bool normalize) -> std::expected<VectorStore, StoreError>
+    auto VectorStore::create(std::size_t dim, bool normalize) -> std::expected<VectorStore, IndexError>
     {
         constexpr auto max_page_floats =
             std::numeric_limits<std::size_t>::max() / sizeof(float) / vectorsPerPage;
         constexpr auto max_dim = max_page_floats - max_page_floats % simdFloatAlign;
 
         if (dim == 0 || dim > max_dim)
-            return std::unexpected(StoreError::InvalidDimensionError);
+            return std::unexpected(IndexError::InvalidDimensionError);
 
         return VectorStore{dim, normalize};
     }
 
-    auto VectorStore::append(std::span<const float> vec) -> std::expected<InternalId, StoreError>
+    auto VectorStore::append(std::span<const float> vec) -> std::expected<InternalId, IndexError>
     {
         if (vec.size() != dim_)
-            return std::unexpected(StoreError::DimensionMismatchError);
+            return std::unexpected(IndexError::DimensionMismatchError);
 
         if (!std::in_range<InternalId>(count_) || count_ == std::numeric_limits<std::size_t>::max())
-            return std::unexpected(StoreError::IdExhaustedError);
+            return std::unexpected(IndexError::IdExhaustedError);
 
         const std::size_t page_idx = count_ >> pageShift;
         const std::size_t slot = count_ & pageMask;
@@ -47,10 +47,10 @@ namespace neohnsw {
         return id;
     }
 
-    auto VectorStore::get(InternalId id) const noexcept -> std::expected<const float*, StoreError>
+    auto VectorStore::get(InternalId id) const noexcept -> std::expected<const float*, IndexError>
     {
         if (id >= count_)
-            return std::unexpected(StoreError::InvalidIdError);
+            return std::unexpected(IndexError::InvalidIdError);
 
         const std::size_t page_idx = id >> pageShift;
         const std::size_t slot = id & pageMask;

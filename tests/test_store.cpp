@@ -14,7 +14,7 @@ TEST(VectorStoreTest, RejectsInvalidDimensions)
 {
     const auto zero = VectorStore::create(0);
     ASSERT_FALSE(zero.has_value());
-    EXPECT_EQ(zero.error(), StoreError::InvalidDimensionError);
+    EXPECT_EQ(zero.error(), IndexError::InvalidDimensionError);
 
     constexpr auto max_page_bytes = std::numeric_limits<std::size_t>::max() / VectorStore::vectorsPerPage;
     constexpr auto max_dim = max_page_bytes / cacheLineBytes * simdFloatAlign;
@@ -22,11 +22,11 @@ TEST(VectorStoreTest, RejectsInvalidDimensions)
 
     const auto padded_overflow = VectorStore::create(max_dim + 1);
     ASSERT_FALSE(padded_overflow.has_value());
-    EXPECT_EQ(padded_overflow.error(), StoreError::InvalidDimensionError);
+    EXPECT_EQ(padded_overflow.error(), IndexError::InvalidDimensionError);
 
     const auto rounding_overflow = VectorStore::create(std::numeric_limits<std::size_t>::max());
     ASSERT_FALSE(rounding_overflow.has_value());
-    EXPECT_EQ(rounding_overflow.error(), StoreError::InvalidDimensionError);
+    EXPECT_EQ(rounding_overflow.error(), IndexError::InvalidDimensionError);
 }
 
 TEST(VectorStoreTest, RejectsWrongVectorLengthsAndInvalidIds)
@@ -36,16 +36,16 @@ TEST(VectorStoreTest, RejectsWrongVectorLengthsAndInvalidIds)
 
     const auto short_vec = store->append(std::array{1.0f});
     ASSERT_FALSE(short_vec.has_value());
-    EXPECT_EQ(short_vec.error(), StoreError::DimensionMismatchError);
+    EXPECT_EQ(short_vec.error(), IndexError::DimensionMismatchError);
 
     const auto long_vec = store->append(std::array{1.0f, 2.0f, 3.0f});
     ASSERT_FALSE(long_vec.has_value());
-    EXPECT_EQ(long_vec.error(), StoreError::DimensionMismatchError);
+    EXPECT_EQ(long_vec.error(), IndexError::DimensionMismatchError);
     EXPECT_EQ(store->size(), 0u);
 
     const auto empty_lookup = store->get(0);
     ASSERT_FALSE(empty_lookup.has_value());
-    EXPECT_EQ(empty_lookup.error(), StoreError::InvalidIdError);
+    EXPECT_EQ(empty_lookup.error(), IndexError::InvalidIdError);
 
     const auto id = store->append(std::array{1.0f, 2.0f});
     ASSERT_TRUE(id.has_value());
@@ -53,7 +53,7 @@ TEST(VectorStoreTest, RejectsWrongVectorLengthsAndInvalidIds)
 
     const auto unwritten_slot = store->get(1);
     ASSERT_FALSE(unwritten_slot.has_value());
-    EXPECT_EQ(unwritten_slot.error(), StoreError::InvalidIdError);
+    EXPECT_EQ(unwritten_slot.error(), IndexError::InvalidIdError);
 }
 
 TEST(VectorStoreTest, KeepsAlignedRowsReadableAcrossPageGrowth)

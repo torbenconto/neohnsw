@@ -8,14 +8,6 @@
 
 namespace neohnsw {
 
-enum class StoreError
-{
-    InvalidDimensionError,
-    DimensionMismatchError,
-    InvalidIdError,
-    IdExhaustedError,
-};
-
 class VectorStore
 {
 public:
@@ -26,9 +18,9 @@ public:
     VectorStore(VectorStore&& other) noexcept;
     auto operator=(VectorStore&& other) noexcept -> VectorStore&;
 
-    [[nodiscard]] static auto create(std::size_t dim, bool normalize = false) -> std::expected<VectorStore, StoreError>;
-    [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, StoreError>;
-    [[nodiscard]] auto get(InternalId id) const noexcept -> std::expected<const float*, StoreError>;
+    [[nodiscard]] static auto create(std::size_t dim, bool normalize = false) -> std::expected<VectorStore, IndexError>;
+    [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, IndexError>;
+    [[nodiscard]] auto get(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
 
     [[nodiscard]] auto size() const noexcept -> std::size_t { return count_; }
     [[nodiscard]] auto dim() const noexcept -> std::size_t { return dim_; }

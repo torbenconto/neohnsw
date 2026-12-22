@@ -10,6 +10,8 @@ add_library(neohnsw
     src/io.cpp
     src/store.cpp
     include/neohnsw/store.hpp
+    include/neohnsw/search_context.hpp
+    src/search_context.cpp
 )
 
 target_include_directories(neohnsw PUBLIC include)
@@ -38,3 +40,8 @@ add_executable(test_store tests/test_store.cpp)
 target_link_libraries(test_store PRIVATE neohnsw GTest::gtest_main)
 target_compile_options(test_store PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 gtest_discover_tests(test_store)
+
+add_executable(test_search_context tests/test_search_context.cpp)
+target_link_libraries(test_search_context PRIVATE neohnsw GTest::gtest_main)
+target_compile_options(test_search_context PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+gtest_discover_tests(test_search_context)
