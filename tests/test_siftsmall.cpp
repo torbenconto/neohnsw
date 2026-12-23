@@ -18,7 +18,7 @@ void verify_recall_at_10()
     constexpr std::size_t k = 10;
     const std::filesystem::path dataset_dir{NEOHNSW_SIFTSMALL_DIR};
     if (!std::filesystem::exists(dataset_dir))
-        GTEST_SKIP() << "Extract SIFTsmall into " << dataset_dir << " or set SIFTSMALL_DIR in CMake.";
+        GTEST_SKIP() << "Build the fetch_siftsmall target to populate " << dataset_dir << " or set SIFTSMALL_DIR in CMake.";
 
     const auto base_path = dataset_dir / "siftsmall_base.fvecs";
     const auto query_path = dataset_dir / "siftsmall_query.fvecs";

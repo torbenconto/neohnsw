@@ -13,7 +13,7 @@ add_library(neohnsw
     include/neohnsw/search_context.hpp
     src/search_context.cpp
     src/distance_scalar.cpp
-    src/distance_simd.cpp
+    src/distance_dispatch.cpp
     include/neohnsw/brute_force.hpp
     include/neohnsw/distance.hpp
 )
@@ -22,12 +22,43 @@ target_include_directories(neohnsw PUBLIC include)
 target_compile_options(neohnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 
 option(NEOHNSW_ENABLE_SIMD "Use hardware SIMD kernels when available" ON)
-if(NOT NEOHNSW_ENABLE_SIMD)
+if(NEOHNSW_ENABLE_SIMD)
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles([=[
+        #include <experimental/simd>
+        int main() {
+            namespace simd = std::experimental;
+            simd::fixed_size_simd<float, 16> x{0.0f};
+            return simd::reduce(simd::fma(x, x, x)) != 0;
+        }
+    ]=] NEOHNSW_HAS_SIMD)
+endif()
+if(NEOHNSW_ENABLE_SIMD AND NEOHNSW_HAS_SIMD AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+    set(NEOHNSW_SIMD_AVAILABLE ON)
+    target_sources(neohnsw PRIVATE src/distance_simd.cpp)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        set_source_files_properties(src/distance_simd.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+    endif()
+else()
     target_compile_definitions(neohnsw PRIVATE NEOHNSW_DISABLE_SIMD)
 endif()
 
 add_executable(bench_search EXCLUDE_FROM_ALL benchmarks/bench_search.cpp)
 target_link_libraries(bench_search PRIVATE neohnsw)
+
+set(SIFTSMALL_DIR "${PROJECT_SOURCE_DIR}/data/siftsmall" CACHE PATH "Directory containing the extracted SIFTsmall dataset")
+set(siftsmall_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SiftSmall.cmake")
+add_custom_target(fetch_siftsmall
+    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -DFETCH=ON -P "${siftsmall_script}"
+    USES_TERMINAL VERBATIM)
+add_custom_target(benchmark
+    COMMAND bench_search
+    USES_TERMINAL VERBATIM)
+add_custom_target(benchmark_siftsmall
+    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -P "${siftsmall_script}"
+    COMMAND bench_search "${SIFTSMALL_DIR}"
+    USES_TERMINAL VERBATIM)
 
 option(BUILD_TESTING "Build the neohnsw test suite" ON)
 if(NOT BUILD_TESTING)
@@ -71,13 +102,12 @@ gtest_discover_tests(test_brute_force)
 
 add_executable(test_distance tests/test_distance.cpp)
 target_link_libraries(test_distance PRIVATE neohnsw GTest::gtest_main)
-if(NOT NEOHNSW_ENABLE_SIMD)
+if(NOT NEOHNSW_SIMD_AVAILABLE)
     target_compile_definitions(test_distance PRIVATE NEOHNSW_DISABLE_SIMD)
 endif()
 target_compile_options(test_distance PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 gtest_discover_tests(test_distance)
 
-set(SIFTSMALL_DIR "${PROJECT_SOURCE_DIR}/data/siftsmall" CACHE PATH "Directory containing the extracted SIFTsmall dataset")
 add_executable(test_siftsmall tests/test_siftsmall.cpp)
 target_link_libraries(test_siftsmall PRIVATE neohnsw GTest::gtest_main)
 target_compile_options(test_siftsmall PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
