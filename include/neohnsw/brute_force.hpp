@@ -2,8 +2,8 @@
 
 #include <neohnsw/distance.hpp>
 #include <neohnsw/search_context.hpp>
-#include <neohnsw/types.hpp>
 #include <neohnsw/store.hpp>
+#include <neohnsw/types.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -36,7 +36,9 @@ auto distance_kernel() noexcept
     if constexpr (std::same_as<Metric, L2Simd>)
         return L2Simd::kernel();
     else
-        return [](const float* a, const float* b, std::size_t dim) { return Metric::compute(a, b, dim); };
+        return [](const float* a, const float* b, std::size_t dim) noexcept {
+            return Metric::compute(a, b, dim);
+        };
 }
 
 } // namespace detail
@@ -87,9 +89,7 @@ public:
 
     // Built-in L2 metrics rescore contenders in double before rounding to float.
     // Equal returned distances are ordered by increasing InternalId.
-    [[nodiscard]] auto search(std::span<const float> query,
-                              std::size_t k,
-                              SearchContext& ctx) const
+    [[nodiscard]] auto search(std::span<const float> query, std::size_t k, SearchContext& ctx) const
         -> std::expected<std::vector<SearchResult>, IndexError>
     {
         if (ctx.dim() != store_.dim())

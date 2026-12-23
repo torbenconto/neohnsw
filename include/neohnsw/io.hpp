@@ -1,31 +1,41 @@
 #pragma once
 
+#include <neohnsw/types.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <span>
 #include <string_view>
 #include <vector>
-#include <expected>
-
-#include <neohnsw/types.hpp>
 
 namespace neohnsw {
 
-enum class IOError
-{
+enum class IOError {
     FileOpenError,
     MalformedFileError,
 };
 
 template <Int32OrFloat32 T>
-struct VectorDataset 
-{
+struct VectorDataset {
     std::size_t dim = 0;
     std::size_t count = 0;
-    std::vector<T> data; // Flat: vector i, element j is at data[i * dim + j]
+    std::vector<T> data;
+
+    [[nodiscard]] auto row(std::size_t i) const -> std::span<const T>
+    {
+        return std::span{data}.subspan(i * dim, dim);
+    }
+
+    [[nodiscard]] auto row(std::size_t i) -> std::span<T>
+    {
+        return std::span{data}.subspan(i * dim, dim);
+    }
 };
 
 template <Int32OrFloat32 T>
-[[nodiscard]] auto load_xvecs(const std::string_view path, std::size_t max_rows = 0) -> std::expected<VectorDataset<T>, IOError>;
+[[nodiscard]] auto load_xvecs(std::string_view path, std::size_t max_rows = 0)
+    -> std::expected<VectorDataset<T>, IOError>;
 
 extern template auto load_xvecs<float>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<float>, IOError>;

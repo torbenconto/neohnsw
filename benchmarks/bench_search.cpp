@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <random>
-#include <span>
 
 namespace {
 
@@ -22,12 +21,10 @@ struct Timing {
 
 auto time_search(const Dataset& queries, const auto& search) -> Timing
 {
-    const std::span inputs{queries.data};
     const auto run = [&] {
         neohnsw::ExternalId checksum = 0;
         for (std::size_t i = 0; i < queries.count; ++i) {
-            const auto query = inputs.subspan(i * queries.dim, queries.dim);
-            const auto results = search(query);
+            const auto results = search(queries.row(i));
             for (const auto& result : results)
                 checksum += result.id;
         }
@@ -40,7 +37,7 @@ auto time_search(const Dataset& queries, const auto& search) -> Timing
         const auto start = std::chrono::steady_clock::now();
         checksum += run();
         const auto elapsed = std::chrono::steady_clock::now() - start;
-        ns = std::chrono::duration<double, std::nano>(elapsed).count() / queries.count;
+        ns = std::chrono::duration<double, std::nano>(elapsed).count() / static_cast<double>(queries.count);
     }
     std::ranges::sort(times);
     return {times[times.size() / 2], checksum};
@@ -51,13 +48,13 @@ void measure(const char* name, const Dataset& base, const Dataset& queries)
 {
     auto index = neohnsw::BruteForceIndex<Metric>::create(base.dim).value();
     auto ctx = neohnsw::SearchContext::create(base.dim).value();
-    const std::span rows{base.data};
     for (std::size_t i = 0; i < base.count; ++i)
-        index.add(i, rows.subspan(i * base.dim, base.dim)).value();
+        index.add(i, base.row(i)).value();
 
     const auto timing = time_search(queries, [&](auto query) { return index.search(query, k, ctx).value(); });
+    const auto ns_per_row = timing.ns_per_query / static_cast<double>(base.count);
     std::printf("%-6s dim=%3zu  %7.2f ns/row  checksum=%llu\n",
-                name, base.dim, timing.ns_per_query / base.count, static_cast<unsigned long long>(timing.checksum));
+                name, base.dim, ns_per_row, static_cast<unsigned long long>(timing.checksum));
 }
 
 void measure_hnsw(const Dataset& base, const Dataset& queries,
@@ -67,25 +64,22 @@ void measure_hnsw(const Dataset& base, const Dataset& queries,
     const auto start = std::chrono::steady_clock::now();
     auto index = neohnsw::HnswIndex::create(base.dim, options).value();
     auto ctx = neohnsw::HnswSearchContext::create(base.dim).value();
-    const std::span rows{base.data};
     for (std::size_t i = 0; i < base.count; ++i)
-        index.insert(i, rows.subspan(i * base.dim, base.dim)).value();
+        index.insert(i, base.row(i)).value();
     const auto build_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
     std::printf("hnsw   M=%zu ef_construction=%zu seed=%u  build=%.3f s\n",
                 options.m, options.ef_construction, options.seed, build_time.count());
 
-    const std::span inputs{queries.data};
-    const std::span expected{truth.data};
     for (const std::size_t ef : {16u, 32u, 64u, 128u}) {
         const auto search = [&](auto query) { return index.search(query, k, ctx, {.ef_search = ef}).value(); };
         const auto timing = time_search(queries, search);
         std::size_t hits = 0;
         for (std::size_t i = 0; i < queries.count; ++i) {
-            const auto results = search(inputs.subspan(i * queries.dim, queries.dim));
-            for (const auto id : expected.subspan(i * truth.dim, k))
+            const auto results = search(queries.row(i));
+            for (const auto id : truth.row(i).first(k))
                 hits += std::ranges::find(results, id, &neohnsw::SearchResult::id) != results.end();
         }
-        const auto recall = static_cast<double>(hits) / (queries.count * k);
+        const auto recall = static_cast<double>(hits) / static_cast<double>(queries.count * k);
         std::printf("       ef_search=%3zu  %7.2f us/query  recall@10=%.3f  checksum=%llu\n",
                     ef, timing.ns_per_query / 1000.0, recall, static_cast<unsigned long long>(timing.checksum));
     }

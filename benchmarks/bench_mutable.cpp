@@ -9,7 +9,9 @@
 #include <filesystem>
 #include <numeric>
 #include <random>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -20,11 +22,6 @@ constexpr std::size_t k = 10;
 constexpr std::size_t live_count = 8'000;
 constexpr std::size_t edits_per_round = 500;
 constexpr std::size_t rounds = 4;
-
-auto row(const Dataset& data, std::size_t id) -> std::span<const float>
-{
-    return std::span{data.data}.subspan(id * data.dim, data.dim);
-}
 
 auto micros(Clock::time_point start) -> double
 {
@@ -43,11 +40,11 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
     auto exact_ctx = neohnsw::SearchContext::create(vectors.dim).value();
     auto ctx = neohnsw::HnswSearchContext::create(vectors.dim).value();
     for (auto i = first_live; i < first_live + live_count; ++i)
-        exact.add(i, row(vectors, i)).value();
+        exact.add(i, vectors.row(i)).value();
 
     std::vector<std::vector<neohnsw::SearchResult>> truth;
     for (std::size_t i = 0; i < queries.count; ++i)
-        truth.push_back(exact.search(row(queries, i), k, exact_ctx).value());
+        truth.push_back(exact.search(queries.row(i), k, exact_ctx).value());
 
     for (std::size_t ef : {16u, 32u, 64u, 128u}) {
         std::size_t hits = 0;
@@ -55,7 +52,7 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
         times.reserve(queries.count);
         for (std::size_t i = 0; i < queries.count; ++i) {
             const auto start = Clock::now();
-            const auto results = index.search(row(queries, i), k, ctx, {.ef_search = ef}).value();
+            const auto results = index.search(queries.row(i), k, ctx, {.ef_search = ef}).value();
             times.push_back(micros(start));
             for (const auto& candidate : results) {
                 if (candidate.id < first_live || candidate.id >= first_live + live_count)
@@ -64,9 +61,9 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
             }
         }
         std::ranges::sort(times);
+        const auto recall = static_cast<double>(hits) / static_cast<double>(k * queries.count);
         std::printf("  ef=%-3zu recall@10=%.3f  query p50=%6.2f us  p99=%6.2f us\n",
-                    ef, static_cast<double>(hits) / (k * queries.count),
-                    percentile(times, 50), percentile(times, 99));
+                    ef, recall, percentile(times, 50), percentile(times, 99));
     }
 
     if (index.size() != live_count || index.slot_count() != live_count || !index.check_invariants())
@@ -77,7 +74,7 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
 {
     auto index = neohnsw::MutableHnswIndex::create(base.dim, {.graph = {}, .row_only_upserts = row_only}).value();
     for (std::size_t id = 0; id < live_count; ++id)
-        index.insert(id, row(base, id)).value();
+        index.insert(id, base.row(id)).value();
 
     std::vector<std::size_t> ids(live_count);
     std::iota(ids.begin(), ids.end(), 0);
@@ -91,8 +88,8 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
 
     for (std::size_t round = 0; round < rounds; ++round) {
         for (const auto id : std::span{ids}.first(edits_per_round)) {
-            const auto anchor = row(base, live_count + id % (base.count - live_count));
-            auto vector = std::span{updated.data}.subspan(id * base.dim, base.dim);
+            const auto anchor = base.row(live_count + id % (base.count - live_count));
+            auto vector = updated.row(id);
             for (std::size_t j = 0; j < vector.size(); ++j)
                 vector[j] = std::lerp(vector[j], anchor[j], 0.001f);
             const auto start = Clock::now();
@@ -125,7 +122,7 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
         if (!index.erase(id))
             throw std::runtime_error("FIFO erase failed");
         delete_times.push_back(micros(start));
-        index.insert(live_count + id, row(base, live_count + id)).value();
+        index.insert(live_count + id, base.row(live_count + id)).value();
     }
     std::ranges::sort(delete_times);
     std::printf("after %zu FIFO replacements, slots=%zu, erase p50=%.2f us  p99=%.2f us\n",

@@ -8,6 +8,7 @@
 #include <bit>
 #include <cassert>
 #include <cmath>
+#include <compare>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -15,82 +16,59 @@
 #include <optional>
 #include <ranges>
 #include <shared_mutex>
-#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
 namespace neohnsw {
-namespace {
 
-auto squared_l2_double(std::span<const float> a, const float* b) noexcept -> double
-{
-    double sum = 0.0;
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        const auto difference = static_cast<double>(a[i]) - b[i];
-        sum += difference * difference;
-    }
-    return sum;
-}
-
-template <typename T>
-void reserve_one(std::vector<T>& values)
-{
-    if (values.size() == values.max_size())
-        throw std::length_error("Mutable HNSW capacity exhausted");
-    if (values.size() == values.capacity()) {
-        const auto growth = std::min(std::max(values.size(), std::size_t{1}), values.max_size() - values.size());
-        values.reserve(values.size() + growth);
-    }
-}
-
-} // namespace
+using detail::HnswTraversal;
+using detail::l2_sum;
+using detail::reserve_extra;
 
 struct MutableHnswIndex::State {
     struct Writer {
         explicit Writer(State& index)
-            : state(index), serialize(state.writer_mutex), publish_lock(state.mutex, std::defer_lock)
+            : state(index), writer_lock(state.writer_mutex), commit_lock(state.graph_mutex, std::defer_lock)
         {
-            // Other writers cannot change the graph while this writer plans.
-            // Readers and the planner both access the live graph read-only.
             if (!state.options.concurrent_planning)
-                publish_lock.lock();
+                commit_lock.lock();
         }
 
-        void commit()
+        void lock_for_commit()
         {
-            if (publish_lock.owns_lock() || publish_lock.try_lock())
+            if (commit_lock.owns_lock() || commit_lock.try_lock())
                 return;
 
             // Stop admitting readers while the existing readers drain.
-            state.publishing.store(true);
-            announced = true;
-            publish_lock.lock();
+            state.commit_pending.store(true);
+            announced_commit = true;
+            commit_lock.lock();
         }
 
         ~Writer()
         {
-            if (announced) {
-                if (publish_lock.owns_lock())
-                    publish_lock.unlock();
-                state.publishing.store(false);
-                state.publishing.notify_all();
+            if (announced_commit) {
+                if (commit_lock.owns_lock())
+                    commit_lock.unlock();
+                state.commit_pending.store(false);
+                state.commit_pending.notify_all();
             }
         }
 
         State& state;
-        std::unique_lock<std::mutex> serialize;
-        std::unique_lock<std::shared_mutex> publish_lock;
-        bool announced = false;
+        std::unique_lock<std::mutex> writer_lock;
+        std::unique_lock<std::shared_mutex> commit_lock;
+        bool announced_commit = false;
     };
 
     auto read_lock() const -> std::shared_lock<std::shared_mutex>
     {
         if (!options.concurrent_planning)
-            return std::shared_lock(mutex);
+            return std::shared_lock(graph_mutex);
         for (;;) {
-            publishing.wait(true);
-            std::shared_lock lock(mutex);
-            if (!publishing.load())
+            commit_pending.wait(true);
+            std::shared_lock lock(graph_mutex);
+            if (!commit_pending.load())
                 return lock;
         }
     }
@@ -112,6 +90,11 @@ struct MutableHnswIndex::State {
     };
 
     struct RowCertificate {
+        struct Dependency {
+            InternalId id;
+            std::uint64_t revision;
+        };
+
         struct Probe {
             double lower;
             double upper;
@@ -119,99 +102,100 @@ struct MutableHnswIndex::State {
         };
         std::optional<InternalId> owner;
         std::uint64_t link_revision{};
-        std::vector<std::pair<InternalId, std::uint64_t>> dependencies;
+        std::vector<Dependency> dependencies;
         std::vector<Probe> probes;
     };
 
     struct Mutation {
-        using Key = std::pair<InternalId, std::size_t>;
-        struct Edge { InternalId from; InternalId to; std::size_t layer; };
+        struct LayerKey {
+            InternalId node;
+            std::size_t level;
+
+            auto operator<=>(const LayerKey&) const = default;
+        };
+
+        struct Edge {
+            InternalId source;
+            InternalId target;
+            std::size_t level;
+        };
 
         explicit Mutation(State& index) : state(index) {}
 
-        auto backing(InternalId owner, std::size_t layer) -> Layer&
+        auto original_layer(LayerKey key) -> Layer&
         {
-            return fresh_id == owner ? fresh.layers[layer] : state.nodes[owner].layers[layer];
+            auto& node = fresh_id == key.node ? fresh : state.nodes[key.node];
+            return node.layers[key.level];
         }
 
-        auto links(InternalId owner, std::size_t layer) -> std::span<const InternalId>
+        auto links(InternalId owner, std::size_t level) -> std::span<const InternalId>
         {
-            if (const auto it = outgoing.find({owner, layer}); it != outgoing.end())
+            const LayerKey key{owner, level};
+            if (const auto it = outgoing.find(key); it != outgoing.end())
                 return it->second;
-            return backing(owner, layer).out;
+            return original_layer(key).out;
         }
 
-        auto edit(InternalId owner, std::size_t layer) -> std::vector<InternalId>&
+        auto edit(InternalId owner, std::size_t level) -> std::vector<InternalId>&
         {
-            auto [it, created] = outgoing.try_emplace({owner, layer});
-            if (created)
-                it->second = backing(owner, layer).out;
-            return it->second;
+            const LayerKey key{owner, level};
+            return outgoing.try_emplace(key, original_layer(key).out).first->second;
         }
 
-        void prepare()
+        void prepare_commit(Writer& writer)
         {
-            std::erase_if(outgoing, [&](const auto& entry) {
-                const auto& [key, links] = entry;
-                return backing(key.first, key.second).out == links;
+            std::erase_if(outgoing, [&](const auto& edit) {
+                const auto& [key, updated] = edit;
+                return original_layer(key).out == updated;
             });
+            std::map<LayerKey, std::size_t> new_incoming;
             for (const auto& [key, updated] : outgoing) {
-                const auto [owner, layer] = key;
-                const auto& original = backing(owner, layer).out;
+                const auto& original = original_layer(key).out;
                 for (const auto peer : original) {
                     if (!std::ranges::contains(updated, peer))
-                        removed.push_back({owner, peer, layer});
+                        removed.push_back({key.node, peer, key.level});
                 }
                 for (const auto peer : updated) {
                     if (!std::ranges::contains(original, peer)) {
-                        added.push_back({owner, peer, layer});
-                        ++required[{peer, layer}];
+                        added.push_back({key.node, peer, key.level});
+                        ++new_incoming[{peer, key.level}];
                     }
                 }
             }
+
+            writer.lock_for_commit();
+            for (const auto& [key, count] : new_incoming)
+                reserve_extra(original_layer(key).in, count);
         }
 
-        void reserve_reverse()
-        {
-            for (const auto& [key, count] : required) {
-                auto& reverse = backing(key.first, key.second).in;
-                if (count > reverse.max_size() - reverse.size())
-                    throw std::length_error("Mutable HNSW incoming list capacity exhausted");
-                const auto needed = reverse.size() + count;
-                if (needed > reverse.capacity()) {
-                    const auto extra = std::min(std::max(reverse.size(), std::size_t{1}),
-                                                reverse.max_size() - reverse.size());
-                    reverse.reserve(std::max(needed, reverse.size() + extra));
-                }
-            }
-        }
-
-        // The fresh node, if any, is in nodes by the time we publish the edits.
+        // The caller installs any fresh node before publishing its edges.
         void publish(std::uint64_t revision) noexcept
         {
-            for (const auto [from, to, layer] : removed) {
-                auto& reverse = state.nodes[to].layers[layer].in;
-                const auto position = std::ranges::find(reverse, from);
+            for (const auto [source, target, level] : removed) {
+                auto& node = state.nodes[target];
+                auto& reverse = node.layers[level].in;
+                const auto position = std::ranges::find(reverse, source);
                 assert(position != reverse.end());
                 *position = reverse.back();
                 reverse.pop_back();
-                state.nodes[to].link_revision = revision;
+                node.link_revision = revision;
             }
-            for (const auto [from, to, layer] : added) {
-                state.nodes[to].layers[layer].in.push_back(from);
-                state.nodes[to].link_revision = revision;
+            for (const auto [source, target, level] : added) {
+                auto& node = state.nodes[target];
+                node.layers[level].in.push_back(source);
+                node.link_revision = revision;
             }
             for (auto& [key, updated] : outgoing) {
-                state.nodes[key.first].layers[key.second].out.swap(updated);
-                state.nodes[key.first].link_revision = revision;
+                auto& node = state.nodes[key.node];
+                node.layers[key.level].out.swap(updated);
+                node.link_revision = revision;
             }
         }
 
         State& state;
         std::optional<InternalId> fresh_id;
         Node fresh;
-        std::map<Key, std::vector<InternalId>> outgoing;
-        std::map<Key, std::size_t> required;
+        std::map<LayerKey, std::vector<InternalId>> outgoing;
         std::vector<Edge> removed;
         std::vector<Edge> added;
     };
@@ -225,7 +209,7 @@ struct MutableHnswIndex::State {
         return kernel(a, b, store.padded_dim());
     }
 
-    auto cap(std::size_t layer) const noexcept -> std::size_t
+    auto degree_limit(std::size_t layer) const noexcept -> std::size_t
     {
         return layer == 0 ? 2 * options.graph.m : options.graph.m;
     }
@@ -292,31 +276,23 @@ struct MutableHnswIndex::State {
         const auto measure = [&](InternalId other) { return score(row, store.get(other)); };
         const auto top = nodes[*start].layers.size() - 1;
         const auto first = std::min(top, height);
-        auto current = detail::HnswTraversal::descend({measure(*start), *start}, top, first, links, measure);
+        auto current = HnswTraversal::descend({measure(*start), *start}, top, first, links, measure);
         const auto vector_at = [&](InternalId peer) { return peer == id ? row : store.get(peer); };
         const auto metric = [&](const float* a, const float* b) { return score(a, b); };
 
         for (auto level = first;; --level) {
-            auto& best = detail::HnswTraversal::search_layer(current, level,
-                std::min(count, options.graph.ef_construction), nodes.size(), construction, links, measure);
+            const auto ef = std::min(count, options.graph.ef_construction);
+            auto& best = HnswTraversal::search_layer(current, level, ef, nodes.size(),
+                                                     construction, links, measure);
             std::sort_heap(best.begin(), best.end());
             current = best.front();
             auto& selected = plan.edit(id, level);
-            detail::HnswTraversal::select_neighbors(best, options.graph.m, selected, vector_at, metric);
+            HnswTraversal::select_neighbors(best, options.graph.m, selected, vector_at, metric);
 
+            const auto limit = degree_limit(level);
             for (const auto neighbor : selected) {
-                auto& back = plan.edit(neighbor, level);
-                if (back.size() < cap(level)) {
-                    back.push_back(id);
-                    continue;
-                }
-                const auto* other = store.get(neighbor);
-                best.clear();
-                for (const auto peer : back)
-                    best.push_back({score(other, store.get(peer)), peer});
-                best.push_back({score(other, row), id});
-                std::sort(best.begin(), best.end());
-                detail::HnswTraversal::select_neighbors(best, cap(level), back, vector_at, metric);
+                HnswTraversal::add_backlink(neighbor, id, limit, plan.edit(neighbor, level),
+                                            best, vector_at, metric);
             }
 
             // Keep an ingress even when every reciprocal list prunes the new node.
@@ -324,7 +300,7 @@ struct MutableHnswIndex::State {
                     return std::ranges::contains(links(neighbor, level), id);
                 })) {
                 auto& back = plan.edit(selected.front(), level);
-                if (back.size() == cap(level)) {
+                if (back.size() == limit) {
                     const auto* neighbor = store.get(selected.front());
                     const auto worst = std::ranges::max_element(back, {}, [&](InternalId peer) {
                         return score(neighbor, store.get(peer));
@@ -351,10 +327,10 @@ struct MutableHnswIndex::State {
     auto insert(Writer& writer, ExternalId external_id, std::span<const float> vector, const float* row)
         -> std::expected<void, IndexError>
     {
-        if (free_slots.empty() && (!std::in_range<InternalId>(nodes.size()) || nodes.size() == nodes.max_size()))
+        const bool reuse = !free_slots.empty();
+        if (!reuse && (!std::in_range<InternalId>(nodes.size()) || nodes.size() == nodes.max_size()))
             return std::unexpected(IndexError::IdExhaustedError);
 
-        const bool reuse = !free_slots.empty();
         const auto slot = reuse ? free_slots.back() : static_cast<InternalId>(nodes.size());
         auto next_random = random;
         const auto level = detail::sample_level(next_random, options.graph.m);
@@ -363,15 +339,13 @@ struct MutableHnswIndex::State {
         plan.fresh.external_id = external_id;
         plan.fresh.layers.resize(level + 1);
         connect(plan, slot, level, row, entry, ids.size());
-        plan.prepare();
-        writer.commit();
-        plan.reserve_reverse();
+        plan.prepare_commit(writer);
         if (!reuse)
-            reserve_one(nodes);
+            reserve_extra(nodes, 1);
         if (level_buckets.size() <= level)
             level_buckets.resize(level + 1);
         auto& bucket = level_buckets[level];
-        reserve_one(bucket);
+        reserve_extra(bucket, 1);
 
         const auto mapping = ids.emplace(external_id, slot).first;
         if (reuse) {
@@ -393,10 +367,10 @@ struct MutableHnswIndex::State {
             nodes.push_back(std::move(plan.fresh));
         }
 
-        const auto revision = next_revision();
-        nodes[slot].row_revision = revision;
-        nodes[slot].link_revision = revision;
-        plan.publish(revision);
+        const auto stamp = next_revision();
+        nodes[slot].row_revision = stamp;
+        nodes[slot].link_revision = stamp;
+        plan.publish(stamp);
         last_row_edit.reset();
         nodes[slot].bucket_position = bucket.size();
         bucket.push_back(slot);
@@ -414,12 +388,9 @@ struct MutableHnswIndex::State {
         detach(plan, slot);
         const auto start = entry == slot ? highest(slot) : entry;
         connect(plan, slot, node.layers.size() - 1, row, start, ids.size() - 1);
-        plan.prepare();
-        writer.commit();
-        plan.reserve_reverse();
+        plan.prepare_commit(writer);
 
         if (node.external_id != new_id) {
-            // Allocate the new map entry before any logical changes.
             ids.emplace(new_id, slot);
             ids.erase(node.external_id);
             node.external_id = new_id;
@@ -436,11 +407,11 @@ struct MutableHnswIndex::State {
 
     auto next_revision() noexcept -> std::uint64_t
     {
-        if (revision == std::numeric_limits<std::uint64_t>::max()) {
+        if (last_revision == std::numeric_limits<std::uint64_t>::max()) {
             certificates.clear();
-            return revision;
+            return last_revision;
         }
-        return ++revision;
+        return ++last_revision;
     }
 
     auto interval_tolerance() const noexcept -> double
@@ -448,7 +419,8 @@ struct MutableHnswIndex::State {
         return 16.0 * std::numeric_limits<double>::epsilon() * static_cast<double>(store.dim() + 1);
     }
 
-    auto cached_limit(InternalId id, std::span<const float> vector, const float* padded, double motion) const -> double
+    auto cached_limit(InternalId id, std::span<const float> vector, const float* padded,
+                      double motion) const -> double
     {
         const auto& node = nodes[id];
         if (certificates.empty() || id == entry || node.motion + motion > node.motion_limit)
@@ -456,7 +428,7 @@ struct MutableHnswIndex::State {
         const auto& certificate = certificates[id % certificates.size()];
         if (certificate.owner != id || certificate.link_revision != node.link_revision ||
             std::ranges::any_of(certificate.dependencies, [&](const auto& dependency) {
-                return nodes[dependency.first].row_revision != dependency.second;
+                return nodes[dependency.id].row_revision != dependency.revision;
             }))
             return 0.0;
 
@@ -471,7 +443,7 @@ struct MutableHnswIndex::State {
                 ((estimate - absolute_error) / (1.0 + relative_error)) * (1.0 - tolerance) > probe.lower &&
                 ((estimate + absolute_error) / (1.0 - relative_error)) * (1.0 + tolerance) < probe.upper)
                 continue;
-            const auto distance = squared_l2_double(vector, probe_row);
+            const auto distance = l2_sum<double>(vector, probe_row);
             if (!(distance * (1.0 - tolerance) > probe.lower &&
                   distance * (1.0 + tolerance) < probe.upper))
                 return 0.0;
@@ -487,11 +459,10 @@ struct MutableHnswIndex::State {
             if (previous.owner == id)
                 previous.owner.reset();
         }
-        // Build lazily for hot rows. Exponential spacing bounds repeated misses
-        // when edits to nearby documents continually invalidate the certificate.
+        // Exponential spacing bounds rebuilds when neighboring edits invalidate the cache.
         if (!options.cache_row_intervals || last_row_edit != id || node.row_updates < 2 ||
             !std::has_single_bit(node.row_updates) ||
-            revision == std::numeric_limits<std::uint64_t>::max())
+            last_revision == std::numeric_limits<std::uint64_t>::max())
             return;
 
         constexpr std::size_t cache_slots = 512;
@@ -503,20 +474,19 @@ struct MutableHnswIndex::State {
             certificate.dependencies.emplace_back(peer, nodes[peer].row_revision);
         for (const auto peer : layer.out)
             certificate.dependencies.emplace_back(peer, nodes[peer].row_revision);
-        std::ranges::sort(certificate.dependencies);
-        const auto duplicates = std::ranges::unique(certificate.dependencies);
+        std::ranges::sort(certificate.dependencies, {}, &RowCertificate::Dependency::id);
+        const auto duplicates = std::ranges::unique(certificate.dependencies, {},
+                                                     &RowCertificate::Dependency::id);
         certificate.dependencies.erase(duplicates.begin(), duplicates.end());
 
-        // Preserve the ordering against every incident endpoint, including the ones
-        // that supplied no old progress route. Later accepted rows keep these same bands.
+        // Keep each probe on the same side of every incident endpoint.
         const auto tolerance = interval_tolerance();
         for (const auto probe : layer.out) {
             const std::span query{store.get(probe), store.dim()};
-            const auto score = squared_l2_double(query, vector.data());
+            const auto score = l2_sum<double>(query, vector.data());
             RowCertificate::Probe band{-1.0, std::numeric_limits<double>::infinity(), probe};
-            for (const auto& [peer, stamp] : certificate.dependencies) {
-                static_cast<void>(stamp);
-                const auto peer_score = squared_l2_double(query, store.get(peer));
+            for (const auto& peer : certificate.dependencies) {
+                const auto peer_score = l2_sum<double>(query, store.get(peer.id));
                 const auto low = peer_score * (1.0 - tolerance);
                 const auto high = peer_score * (1.0 + tolerance);
                 if (high < score * (1.0 - tolerance))
@@ -533,10 +503,9 @@ struct MutableHnswIndex::State {
         certificates[id % certificates.size()] = std::move(certificate);
     }
 
-    // Return a motion limit on acceptance. Zero means the graph must be relinked.
     auto row_only_limit(InternalId id, std::span<const float> vector, double motion) const -> double
     {
-        constexpr std::size_t max_degree = 32;
+        constexpr std::size_t max_degree = std::numeric_limits<std::uint32_t>::digits;
         const auto& node = nodes[id];
         if (!options.row_only_upserts || node.layers.size() != 1 || id == entry)
             return 0.0;
@@ -551,7 +520,7 @@ struct MutableHnswIndex::State {
         std::array<const float*, max_degree> probes;
         for (std::size_t i = 0; i < count; ++i) {
             probes[i] = store.get(layer.out[i]);
-            old_scores[i] = squared_l2_double(old_row, probes[i]);
+            old_scores[i] = l2_sum<double>(old_row, probes[i]);
         }
         const auto nearest = *std::ranges::min_element(std::span{old_scores}.first(count));
         if (nearest == 0.0)
@@ -568,7 +537,7 @@ struct MutableHnswIndex::State {
         for (std::size_t i = 0; i < count; ++i) {
             const auto old = old_scores[i];
             const std::span query{probes[i], store.dim()};
-            const auto replacement = squared_l2_double(query, vector.data());
+            const auto replacement = l2_sum<double>(query, vector.data());
             const auto old_low = old * (1.0 - tolerance);
             const auto old_high = old * (1.0 + tolerance);
             const auto new_low = replacement * (1.0 - tolerance);
@@ -577,10 +546,9 @@ struct MutableHnswIndex::State {
             bool has_predecessor = false;
             bool crosses_upper = false;
 
-            // A move toward a probe already satisfies the upper bound.
-            // Find one old predecessor to establish that this probe has a route.
+            // A closer replacement only needs one predecessor to establish an existing route.
             for (const auto source : layer.in) {
-                const auto distance = squared_l2_double(query, store.get(source));
+                const auto distance = l2_sum<double>(query, store.get(source));
                 has_predecessor |= distance > old_high;
                 if (upper_safe && has_predecessor)
                     break;
@@ -591,15 +559,14 @@ struct MutableHnswIndex::State {
             if (crosses_upper || new_low == 0.0)
                 return 0.0;
 
-            // A move away from a probe already satisfies the lower bound.
-            // Cache the symmetric exit distances only when that bound needs checking.
+            // A farther replacement preserves the lower bound automatically.
             if (new_low <= old_high) {
                 for (std::size_t j = 0; j < count; ++j) {
                     if (i == j)
                         continue;
                     const auto bit = std::uint32_t{1} << j;
                     if ((cached[i] & bit) == 0) {
-                        const auto distance = squared_l2_double(query, probes[j]);
+                        const auto distance = l2_sum<double>(query, probes[j]);
                         probe_scores[i][j] = distance;
                         probe_scores[j][i] = distance;
                         cached[i] |= bit;
@@ -619,8 +586,8 @@ struct MutableHnswIndex::State {
     }
 
     std::mutex writer_mutex;
-    mutable std::shared_mutex mutex;
-    std::atomic<bool> publishing{false};
+    mutable std::shared_mutex graph_mutex;
+    std::atomic<bool> commit_pending{false};
     VectorStore store;
     HnswSearchContext construction;
     MutableHnswOptions options;
@@ -633,7 +600,7 @@ struct MutableHnswIndex::State {
     std::optional<InternalId> entry;
     std::vector<RowCertificate> certificates;
     std::optional<InternalId> last_row_edit;
-    std::uint64_t revision{};
+    std::uint64_t last_revision{};
     std::size_t cache_hits{};
 };
 
@@ -708,13 +675,13 @@ auto MutableHnswIndex::upsert(ExternalId id, std::span<const float> vector)
 
     auto& node = state.nodes[slot];
     if (state.options.row_only_upserts) {
-        const auto motion = std::sqrt(squared_l2_double(vector, old));
+        const auto motion = std::sqrt(l2_sum<double>(vector, old));
         const auto cached = state.cached_limit(slot, vector, *row, motion);
         const auto limit = cached > 0.0 ? cached : state.row_only_limit(slot, vector, motion);
         if (limit > 0.0) {
             if (cached == 0.0)
                 state.remember_intervals(slot, vector);
-            writer.commit();
+            writer.lock_for_commit();
             state.store.overwrite(slot, vector);
             node.motion += motion;
             node.motion_limit = limit;
@@ -764,10 +731,8 @@ auto MutableHnswIndex::erase(ExternalId id) -> bool
 
     State::Mutation plan{state};
     state.detach(plan, slot);
-    plan.prepare();
-    writer.commit();
-    plan.reserve_reverse();
-    reserve_one(state.free_slots);
+    plan.prepare_commit(writer);
+    reserve_extra(state.free_slots, 1);
 
     plan.publish(state.next_revision());
     state.ids.erase(mapping);
@@ -788,10 +753,8 @@ auto MutableHnswIndex::search(std::span<const float> query, std::size_t k, HnswS
 {
     if (!state_)
         return std::unexpected(IndexError::InvalidStateError);
-    if (query.size() != dim() || ctx.query_.dim() != dim())
-        return std::unexpected(IndexError::DimensionMismatchError);
-    if (options.ef_search == 0)
-        return std::unexpected(IndexError::InvalidOptionsError);
+    if (const auto valid = HnswTraversal::validate_search(query.size(), dim(), ctx, options); !valid)
+        return std::unexpected(valid.error());
     if (!detail::finite_vector(query))
         return std::unexpected(IndexError::InvalidVectorError);
     const auto prepared = ctx.query_.prepare_query(query);
@@ -806,24 +769,16 @@ auto MutableHnswIndex::search(std::span<const float> query, std::size_t k, HnswS
         return state.nodes[id].layers[level].out;
     };
     const auto measure = [&](InternalId id) { return state.score(*prepared, state.store.get(id)); };
-    const auto start = *state.entry;
-    const auto entry = detail::HnswTraversal::descend({measure(start), start},
-        state.nodes[start].layers.size() - 1, 0, links, measure);
+    const auto entry = *state.entry;
+    const auto external_id = [&](InternalId id) { return state.nodes[id].external_id; };
+    const auto less = [&](const Candidate& a, const Candidate& b) {
+        return a.distance == b.distance ? external_id(a.id) < external_id(b.id) : a.distance < b.distance;
+    };
+    const auto top = state.nodes[entry].layers.size() - 1;
+    const auto start = HnswTraversal::descend({measure(entry), entry}, top, 0, links, measure);
     const auto ef = std::min(std::max(k, options.ef_search), state.ids.size());
-    const std::span candidates{detail::HnswTraversal::search_layer(entry, 0, ef, state.nodes.size(),
-                                                                 ctx, links, measure)};
-    const auto nearest = candidates.first(std::min(k, candidates.size()));
-    std::partial_sort(candidates.begin(), nearest.end(), candidates.end(),
-                      [&](const Candidate& a, const Candidate& b) {
-        if (a.distance != b.distance)
-            return a.distance < b.distance;
-        return state.nodes[a.id].external_id < state.nodes[b.id].external_id;
-    });
-    std::vector<SearchResult> results;
-    results.reserve(nearest.size());
-    for (const auto& candidate : nearest)
-        results.push_back({state.nodes[candidate.id].external_id, candidate.distance});
-    return results;
+    auto& candidates = HnswTraversal::search_layer(start, 0, ef, state.nodes.size(), ctx, links, measure);
+    return HnswTraversal::nearest_results(candidates, k, external_id, less);
 }
 
 auto MutableHnswIndex::size() const -> std::size_t
@@ -888,15 +843,18 @@ auto MutableHnswIndex::check_invariants() const -> bool
     }
     if (std::ranges::find(accounted, false) != accounted.end())
         return false;
-    if (state.entry && (*state.entry >= state.nodes.size() || state.nodes[*state.entry].layers.empty() ||
-                        state.nodes[*state.entry].layers.size() != state.nodes[*state.highest()].layers.size()))
-        return false;
+    if (state.entry) {
+        const auto highest = state.highest();
+        if (*state.entry >= state.nodes.size() || !highest ||
+            state.nodes[*state.entry].layers.size() != state.nodes[*highest].layers.size())
+            return false;
+    }
 
     for (std::size_t slot = 0; slot < state.nodes.size(); ++slot) {
         const auto& layers = state.nodes[slot].layers;
         for (std::size_t level = 0; level < layers.size(); ++level) {
             const auto& layer = layers[level];
-            if (layer.out.size() > state.cap(level))
+            if (layer.out.size() > state.degree_limit(level))
                 return false;
             const auto has_reverse = [&](InternalId other, bool outgoing) {
                 if (other == slot || other >= state.nodes.size() || state.nodes[other].layers.size() <= level)

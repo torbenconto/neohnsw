@@ -75,13 +75,6 @@ private:
     HnswIndex(VectorStore&& store, HnswSearchContext&& construction, HnswOptions options) noexcept;
 
     [[nodiscard]] auto score(const float* a, const float* b) const noexcept -> float;
-    [[nodiscard]] auto find_entry(const float* query, std::size_t stop_layer) const -> Candidate;
-    // Leaves the best ef discovered candidates in a max heap.
-    void search_layer(const float* query, Candidate entry, std::size_t layer, std::size_t ef,
-                      HnswSearchContext& ctx) const;
-
-    void select_neighbors(std::span<const Candidate> candidates, std::size_t limit,
-                          std::vector<InternalId>& links) const;
     void find_outgoing_links(Node& node, const float* row, std::size_t first_layer);
     void reserve_backlinks(const Node& node);
     void add_backlinks(InternalId new_id);

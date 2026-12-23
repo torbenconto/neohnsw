@@ -13,8 +13,7 @@ namespace neohnsw {
 
 class MutableHnswIndex;
 
-class VectorStore
-{
+class VectorStore {
 public:
     static constexpr std::size_t pageShift = 12;
     static constexpr std::size_t vectorsPerPage = std::size_t{1} << pageShift;
@@ -24,7 +23,8 @@ public:
     auto operator=(VectorStore&& other) noexcept -> VectorStore&;
 
     // Normalized stores reject zero and non-finite vectors and store unit-length rows.
-    [[nodiscard]] static auto create(std::size_t dim, bool normalize = false) -> std::expected<VectorStore, IndexError>;
+    [[nodiscard]] static auto create(std::size_t dim, bool normalize = false)
+        -> std::expected<VectorStore, IndexError>;
     [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, IndexError>;
     [[nodiscard]] auto at(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
 
@@ -32,9 +32,7 @@ public:
     [[nodiscard]] auto get(InternalId id) const noexcept -> const float*
     {
         assert(id < count_);
-        const std::size_t page_idx = id >> pageShift;
-        const std::size_t slot = id & pageMask;
-        return std::assume_aligned<cacheLineBytes>(pages_[page_idx].get() + slot * padded_dim_);
+        return std::assume_aligned<cacheLineBytes>(row(id));
     }
 
     [[nodiscard]] auto size() const noexcept -> std::size_t { return count_; }
@@ -46,6 +44,11 @@ private:
 
     // The mutable index validates the slot and keeps rows unnormalized.
     void overwrite(InternalId id, std::span<const float> vec) noexcept;
+
+    auto row(std::size_t i) const noexcept -> float*
+    {
+        return pages_[i / vectorsPerPage].get() + (i % vectorsPerPage) * padded_dim_;
+    }
 
     explicit VectorStore(std::size_t dim, bool normalize) noexcept;
 

@@ -14,6 +14,8 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -21,9 +23,12 @@
 #include <numeric>
 #include <random>
 #include <shared_mutex>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -54,7 +59,7 @@ auto load_prefix(const std::filesystem::path& path, std::size_t exact_rows) -> D
     // The source benchmark uses inner product. Compare normalized vectors using squared L2.
     // Normalize directly to avoid duplicating all pages in the loader.
     for (std::size_t i = 0; i < exact_rows; ++i) {
-        auto values = std::span{data.data}.subspan(i * dim, dim);
+        auto values = data.row(i);
         double sum = 0.0;
         for (const double value : values)
             sum += value * value;
@@ -67,13 +72,14 @@ auto load_prefix(const std::filesystem::path& path, std::size_t exact_rows) -> D
     return data;
 }
 
-auto row(const Dataset& data, std::size_t id) -> std::span<const float>
-{
-    return std::span{data.data}.subspan(id * dim, dim);
-}
-
 struct Write {
-    enum class Kind { Edit, Rewrite, Replace } kind;
+    enum class Kind {
+        Edit,
+        Rewrite,
+        Replace,
+    };
+
+    Kind kind;
     ExternalId id;
     ExternalId replacement;
     std::array<float, dim> values;
@@ -89,31 +95,46 @@ auto make_trace(const Dataset& base, std::size_t live, std::size_t count, std::s
 {
     if (live < 2 * hot_count || live >= base.count || count > base.count - live)
         throw std::runtime_error("Live size or operation count exceeds the slice");
+
+    const auto initial_rows = std::span{base.data}.first(live * dim);
     Trace trace{
         .writes = {},
         .final_ids = std::vector<ExternalId>(live),
-        .final_rows = {dim, live, {base.data.begin(), base.data.begin() + static_cast<std::ptrdiff_t>(live * dim)}},
+        .final_rows = {dim, live, {initial_rows.begin(), initial_rows.end()}},
     };
     trace.writes.reserve(count);
     std::iota(trace.final_ids.begin(), trace.final_ids.end(), 0);
-    std::mt19937 random(42);
-    std::uniform_int_distribution<std::size_t> hot(0, hot_count - 1);
-    std::uniform_int_distribution<std::size_t> cold(hot_count, live - 1);
+    std::mt19937 random{42};
+    std::uniform_int_distribution<std::size_t> hot{0, hot_count - 1};
+    std::uniform_int_distribution<std::size_t> cold{hot_count, live - 1};
     const bool fifo = workload == "fifo";
     const bool burst = workload == "burst";
+    const auto spare_rows = base.count - live;
+    const auto choose_kind = [&](std::size_t i) {
+        if (fifo || i % 10 >= 8)
+            return Write::Kind::Replace;
+        if (i % 10 < 7)
+            return Write::Kind::Edit;
+        return Write::Kind::Rewrite;
+    };
+    const auto choose_slot = [&](std::size_t i, Write::Kind kind) {
+        if (fifo)
+            return i % live;
+        if (burst)
+            return (i / 32) % hot_count;
+        return kind == Write::Kind::Edit ? hot(random) : cold(random);
+    };
     for (std::size_t i = 0; i < count; ++i) {
-        const auto kind = fifo || i % 10 >= 8 ? Write::Kind::Replace :
-                          i % 10 < 7 ? Write::Kind::Edit : Write::Kind::Rewrite;
-        const auto operation = workload == "local" || burst ? Write::Kind::Edit : kind;
-        const auto slot = fifo ? i % live : burst ? (i / 32) % hot_count :
-                          operation == Write::Kind::Edit ? hot(random) : cold(random);
-        auto current = std::span{trace.final_rows.data}.subspan(slot * dim, dim);
-        const auto other = row(base, operation == Write::Kind::Edit ? live + slot : live + i);
-        Write write{.kind = operation, .id = trace.final_ids[slot], .replacement = live + i, .values = {}};
-        const float step = burst ? 0.00015f : 0.0005f;
+        const auto kind = workload == "local" || burst ? Write::Kind::Edit : choose_kind(i);
+        const auto slot = choose_slot(i, kind);
+        const bool editing = kind == Write::Kind::Edit;
+        auto current = trace.final_rows.row(slot);
+        const auto other = base.row(live + (editing ? slot % spare_rows : i));
+        Write write{.kind = kind, .id = trace.final_ids[slot], .replacement = live + i, .values = {}};
+        const auto step = burst ? 0.00015f : 0.0005f;
         for (std::size_t d = 0; d < dim; ++d)
-            write.values[d] = operation == Write::Kind::Edit ? std::lerp(current[d], other[d], step) : other[d];
-        if (operation == Write::Kind::Replace)
+            write.values[d] = editing ? std::lerp(current[d], other[d], step) : other[d];
+        if (kind == Write::Kind::Replace)
             trace.final_ids[slot] = write.replacement;
         std::ranges::copy(write.values, current.begin());
         trace.writes.push_back(std::move(write));
@@ -254,7 +275,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     constexpr std::size_t readers = 4;
     const auto start_build = Clock::now();
     for (std::size_t id = 0; id < live; ++id)
-        index.add(id, row(base, id));
+        index.add(id, base.row(id));
     std::printf("build_s=%.3f\n", elapsed(start_build, Clock::now()) / 1e6);
 
     const auto queries_count = trace.writes.size() * qps / wps;
@@ -274,7 +295,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
             for (auto i = lane; i < queries_count; i += readers) {
                 const auto due = epoch + interval(i, qps);
                 std::this_thread::sleep_until(due);
-                auto results = search(row(queries, i % queries.count));
+                auto results = search(queries.row(i % queries.count));
                 if (results.size() != k)
                     std::terminate();
                 samples.push_back(elapsed(due, Clock::now()));
@@ -320,7 +341,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     auto exact_ctx = neohnsw::SearchContext::create(dim).value();
     for (std::size_t i = 0; i < live; ++i) {
         const auto id = trace.final_ids[i];
-        const auto expected = row(trace.final_rows, i);
+        const auto expected = trace.final_rows.row(i);
         if (!std::ranges::equal(index.get(id), expected))
             throw std::runtime_error("Stored vector differs from the replay oracle");
         exact.add(id, expected).value();
@@ -328,7 +349,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     constexpr std::size_t evaluation_queries = 128;
     std::vector<std::vector<neohnsw::SearchResult>> truth;
     for (std::size_t i = 0; i < evaluation_queries; ++i)
-        truth.push_back(exact.search(row(queries, i), k, exact_ctx).value());
+        truth.push_back(exact.search(queries.row(i), k, exact_ctx).value());
 
     auto widths = std::vector<std::size_t>{32, 64, 96, 128, 192, ef};
     std::ranges::sort(widths);
@@ -340,7 +361,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
         std::vector<double> times;
         for (std::size_t i = 0; i < evaluation_queries; ++i) {
             const auto start = Clock::now();
-            const auto found = search(row(queries, i));
+            const auto found = search(queries.row(i));
             times.push_back(elapsed(start, Clock::now()));
             for (const auto& expected : truth[i])
                 hits += std::ranges::find(found, expected.id, &neohnsw::SearchResult::id) != found.end();
@@ -364,7 +385,9 @@ auto number(std::string_view text) -> std::size_t
 int main(int argc, char** argv) try
 {
     if (argc != 8 && argc != 9) {
-        std::fprintf(stderr, "Usage: bench_wikipedia_churn DATA_DIR old|publish|cached|neo|hnswlib|hnswlib-shared LIVE WRITES QPS WPS EF [hot|fifo|local|burst]\n");
+        std::fprintf(stderr,
+                     "Usage: bench_wikipedia_churn DATA_DIR old|publish|cached|neo|hnswlib|hnswlib-shared "
+                     "LIVE WRITES QPS WPS EF [hot|fifo|local|burst]\n");
         return 1;
     }
     const std::filesystem::path directory{argv[1]};

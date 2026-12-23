@@ -3,7 +3,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <limits>
 #include <memory>
 #include <new>
@@ -13,8 +12,7 @@ namespace neohnsw {
 using ExternalId = std::uint64_t;
 using InternalId = std::uint32_t;
 
-enum class IndexError
-{
+enum class IndexError {
     InvalidDimensionError,
     DimensionMismatchError,
     InvalidIdError,
@@ -31,23 +29,10 @@ inline constexpr std::size_t cacheLineBytes = 64;
 inline constexpr std::size_t simdFloatAlign = cacheLineBytes / sizeof(float);
 inline constexpr std::size_t maxFloatCount = std::numeric_limits<std::size_t>::max() / sizeof(float);
 
-namespace detail {
-
-[[noreturn]] inline void array_size_overflow()
-{
-#if defined(__cpp_exceptions)
-    throw std::bad_array_new_length{};
-#else
-    std::terminate();
-#endif
-}
-
-} // namespace detail
-
-constexpr std::size_t pad_dimension(std::size_t dim)
+constexpr auto pad_dimension(std::size_t dim) -> std::size_t
 {
     if (dim > std::numeric_limits<std::size_t>::max() - (simdFloatAlign - 1))
-        detail::array_size_overflow();
+        throw std::bad_array_new_length{};
     return (dim + (simdFloatAlign - 1)) & ~(simdFloatAlign - 1);
 }
 
@@ -55,7 +40,8 @@ struct Candidate {
     float distance;
     InternalId id;
 
-    auto operator<(const Candidate& other) const noexcept -> bool {
+    auto operator<(const Candidate& other) const noexcept -> bool
+    {
         return distance == other.distance ? id < other.id : distance < other.distance;
     }
 };
@@ -68,8 +54,7 @@ struct SearchResult {
 template <typename T>
 concept Int32OrFloat32 = std::same_as<T, std::int32_t> || std::same_as<T, float>;
 
-struct AlignedFloatDeleter
-{
+struct AlignedFloatDeleter {
     void operator()(float* ptr) const noexcept
     {
         ::operator delete[](ptr, std::align_val_t{cacheLineBytes});
@@ -78,13 +63,13 @@ struct AlignedFloatDeleter
 
 using AlignedFloatPtr = std::unique_ptr<float[], AlignedFloatDeleter>;
 
-inline AlignedFloatPtr make_aligned_floats(std::size_t count)
+inline auto make_aligned_floats(std::size_t count) -> AlignedFloatPtr
 {
     if (count > maxFloatCount)
-        detail::array_size_overflow();
+        throw std::bad_array_new_length{};
     auto* raw = static_cast<float*>(
         ::operator new[](count * sizeof(float), std::align_val_t{cacheLineBytes}));
-    return AlignedFloatPtr(raw);
+    return AlignedFloatPtr{raw};
 }
 
 } // namespace neohnsw

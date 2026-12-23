@@ -1,6 +1,20 @@
 #include <neohnsw/distance.hpp>
 
+#include <limits>
+
 namespace neohnsw {
+
+auto l2_squared_scalar(const float* a, const float* b, std::size_t dim) noexcept -> float
+{
+    return detail::l2_sum<float>({a, dim}, b);
+}
+
+auto detail::l2_squared_precise(const float* a, const float* b, std::size_t dim) noexcept -> float
+{
+    const auto distance = l2_sum<double>({a, dim}, b);
+    return distance > std::numeric_limits<float>::max()
+        ? std::numeric_limits<float>::infinity() : static_cast<float>(distance);
+}
 
 namespace detail {
 auto l2_squared_native(const float* a, const float* b, std::size_t padded_dim) noexcept -> float;
