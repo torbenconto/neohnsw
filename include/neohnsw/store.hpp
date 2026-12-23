@@ -11,6 +11,8 @@
 
 namespace neohnsw {
 
+class MutableHnswIndex;
+
 class VectorStore
 {
 public:
@@ -40,6 +42,11 @@ public:
     [[nodiscard]] auto padded_dim() const noexcept -> std::size_t { return padded_dim_; }
 
 private:
+    friend class MutableHnswIndex;
+
+    // The mutable index validates the slot and keeps rows unnormalized.
+    void overwrite(InternalId id, std::span<const float> vec) noexcept;
+
     explicit VectorStore(std::size_t dim, bool normalize) noexcept;
 
     std::size_t dim_;

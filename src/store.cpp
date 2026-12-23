@@ -70,6 +70,13 @@ namespace neohnsw {
         return get(id);
     }
 
+    void VectorStore::overwrite(InternalId id, std::span<const float> vec) noexcept
+    {
+        assert(!normalize_ && id < count_ && vec.size() == dim_);
+        float* dest = pages_[id >> pageShift].get() + (id & pageMask) * padded_dim_;
+        std::memcpy(dest, vec.data(), vec.size_bytes());
+    }
+
     VectorStore::VectorStore(std::size_t dim, bool normalize) noexcept
         : dim_(dim), padded_dim_(pad_dimension(dim)), count_(0), normalize_(normalize)
     {

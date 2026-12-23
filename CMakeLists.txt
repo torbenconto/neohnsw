@@ -6,8 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(Threads REQUIRED)
+
 add_library(neohnsw
     src/io.cpp
+    src/hnsw.cpp
+    src/mutable_hnsw.cpp
     src/store.cpp
     include/neohnsw/store.hpp
     include/neohnsw/search_context.hpp
@@ -19,6 +23,7 @@ add_library(neohnsw
 )
 
 target_include_directories(neohnsw PUBLIC include)
+target_link_libraries(neohnsw PRIVATE Threads::Threads)
 target_compile_options(neohnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 
 option(NEOHNSW_ENABLE_SIMD "Use hardware SIMD kernels when available" ON)
@@ -47,6 +52,27 @@ endif()
 add_executable(bench_search EXCLUDE_FROM_ALL benchmarks/bench_search.cpp)
 target_link_libraries(bench_search PRIVATE neohnsw)
 
+add_executable(bench_mutable EXCLUDE_FROM_ALL benchmarks/bench_mutable.cpp)
+target_link_libraries(bench_mutable PRIVATE neohnsw)
+
+add_executable(bench_wikipedia_churn EXCLUDE_FROM_ALL benchmarks/bench_wikipedia_churn.cpp)
+target_link_libraries(bench_wikipedia_churn PRIVATE neohnsw Threads::Threads)
+set(NEOHNSW_HNSWLIB_DIR "" CACHE PATH "Optional hnswlib source directory for the Wikipedia benchmark")
+if(NEOHNSW_HNSWLIB_DIR)
+    target_include_directories(bench_wikipedia_churn SYSTEM PRIVATE "${NEOHNSW_HNSWLIB_DIR}")
+    target_compile_definitions(bench_wikipedia_churn PRIVATE NEOHNSW_COMPARE_HNSWLIB)
+endif()
+option(NEOHNSW_BENCH_NATIVE "Compile the Wikipedia benchmark and external header baseline for this CPU" OFF)
+if(NEOHNSW_BENCH_NATIVE)
+    target_compile_options(bench_wikipedia_churn PRIVATE -march=native)
+endif()
+
+set(WIKIPEDIA_DIR "${PROJECT_BINARY_DIR}/datasets/wikipedia100k" CACHE PATH "Pinned Wikipedia-Cohere slices")
+add_custom_target(fetch_wikipedia_slice
+    COMMAND "${CMAKE_COMMAND}" "-DWIKIPEDIA_DIR=${WIKIPEDIA_DIR}" -DFETCH=ON
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WikipediaSlice.cmake"
+    USES_TERMINAL VERBATIM)
+
 set(SIFTSMALL_DIR "${PROJECT_SOURCE_DIR}/data/siftsmall" CACHE PATH "Directory containing the extracted SIFTsmall dataset")
 set(siftsmall_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SiftSmall.cmake")
 add_custom_target(fetch_siftsmall
@@ -58,6 +84,10 @@ add_custom_target(benchmark
 add_custom_target(benchmark_siftsmall
     COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -P "${siftsmall_script}"
     COMMAND bench_search "${SIFTSMALL_DIR}"
+    USES_TERMINAL VERBATIM)
+add_custom_target(benchmark_mutable_siftsmall
+    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -P "${siftsmall_script}"
+    COMMAND bench_mutable "${SIFTSMALL_DIR}"
     USES_TERMINAL VERBATIM)
 
 option(BUILD_TESTING "Build the neohnsw test suite" ON)
@@ -99,6 +129,16 @@ add_executable(test_brute_force tests/test_brute_force.cpp)
 target_link_libraries(test_brute_force PRIVATE neohnsw GTest::gtest_main)
 target_compile_options(test_brute_force PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 gtest_discover_tests(test_brute_force)
+
+add_executable(test_hnsw tests/test_hnsw.cpp)
+target_link_libraries(test_hnsw PRIVATE neohnsw GTest::gtest_main)
+target_compile_options(test_hnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+gtest_discover_tests(test_hnsw)
+
+add_executable(test_mutable_hnsw tests/test_mutable_hnsw.cpp)
+target_link_libraries(test_mutable_hnsw PRIVATE neohnsw GTest::gtest_main Threads::Threads)
+target_compile_options(test_mutable_hnsw PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+gtest_discover_tests(test_mutable_hnsw)
 
 add_executable(test_distance tests/test_distance.cpp)
 target_link_libraries(test_distance PRIVATE neohnsw GTest::gtest_main)

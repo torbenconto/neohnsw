@@ -21,6 +21,8 @@ enum class IndexError
     IdExhaustedError,
     InvalidStateError,
     InvalidVectorError,
+    InvalidOptionsError,
+    DuplicateIdError,
 };
 
 static_assert(sizeof(float) == sizeof(std::int32_t));
