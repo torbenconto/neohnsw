@@ -1,4 +1,7 @@
-# NeoHNSW
+<p align="center">
+  <img src="assets/logo-card.svg" />
+</p>
+
 
 NeoHNSW is a C++23 library for nearest-neighbor search over collections that change while people search them. It is designed for workloads like a document index where articles are added, edited, and removed throughout the day. It stores float32 vectors in memory and ranks them by squared L2 distance.
 
