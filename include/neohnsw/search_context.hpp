@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <expected>
 #include <span>
+#include <stdfloat>
 #include <vector>
 
 namespace neohnsw {
@@ -13,8 +14,8 @@ class SearchContext {
 public:
     [[nodiscard]] static auto create(std::size_t dim) -> std::expected<SearchContext, IndexError>;
 
-    [[nodiscard]] auto prepare_query(std::span<const float> query) noexcept
-        -> std::expected<const float*, IndexError>;
+    [[nodiscard]] auto prepare_query(std::span<const std::float32_t> query) noexcept
+        -> std::expected<const std::float32_t*, IndexError>;
 
     [[nodiscard]] auto dim() const noexcept -> std::size_t { return dim_; }
     [[nodiscard]] auto padded_dim() const noexcept -> std::size_t { return padded_dim_; }

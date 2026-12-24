@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <stdfloat>
 
 namespace neohnsw {
 namespace {
@@ -22,8 +23,8 @@ TYPED_TEST(SiftSmall, ExactRecallAt10)
     if (!std::filesystem::exists(dir))
         GTEST_SKIP() << "Build fetch_siftsmall or set SIFTSMALL_DIR";
 
-    const auto base = load_xvecs<float>((dir / "siftsmall_base.fvecs").string()).value();
-    const auto queries = load_xvecs<float>((dir / "siftsmall_query.fvecs").string()).value();
+    const auto base = load_xvecs<std::float32_t>((dir / "siftsmall_base.fvecs").string()).value();
+    const auto queries = load_xvecs<std::float32_t>((dir / "siftsmall_query.fvecs").string()).value();
     const auto truth = load_xvecs<std::int32_t>((dir / "siftsmall_groundtruth.ivecs").string()).value();
 
     ASSERT_EQ(base.dim, 128u);

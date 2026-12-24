@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <stdfloat>
 #include <string_view>
 #include <vector>
 
@@ -37,8 +38,8 @@ template <Int32OrFloat32 T>
 [[nodiscard]] auto load_xvecs(std::string_view path, std::size_t max_rows = 0)
     -> std::expected<VectorDataset<T>, IOError>;
 
-extern template auto load_xvecs<float>(std::string_view, std::size_t)
-    -> std::expected<VectorDataset<float>, IOError>;
+extern template auto load_xvecs<std::float32_t>(std::string_view, std::size_t)
+    -> std::expected<VectorDataset<std::float32_t>, IOError>;
 extern template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<std::int32_t>, IOError>;
 

@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <stdfloat>
 
 namespace neohnsw {
 
@@ -23,11 +24,9 @@ enum class IndexError {
     DuplicateIdError,
 };
 
-static_assert(sizeof(float) == sizeof(std::int32_t));
-
 inline constexpr std::size_t cacheLineBytes = 64;
-inline constexpr std::size_t simdFloatAlign = cacheLineBytes / sizeof(float);
-inline constexpr std::size_t maxFloatCount = std::numeric_limits<std::size_t>::max() / sizeof(float);
+inline constexpr std::size_t simdFloatAlign = cacheLineBytes / sizeof(std::float32_t);
+inline constexpr std::size_t maxFloatCount = std::numeric_limits<std::size_t>::max() / sizeof(std::float32_t);
 
 constexpr auto pad_dimension(std::size_t dim) -> std::size_t
 {
@@ -38,7 +37,7 @@ constexpr auto pad_dimension(std::size_t dim) -> std::size_t
 }
 
 struct Candidate {
-    float distance;
+    std::float32_t distance;
     InternalId id;
 
     auto operator<(const Candidate& other) const noexcept -> bool
@@ -49,28 +48,28 @@ struct Candidate {
 
 struct SearchResult {
     ExternalId id;
-    float distance;
+    std::float32_t distance;
 };
 
 template <typename T>
-concept Int32OrFloat32 = std::same_as<T, std::int32_t> || std::same_as<T, float>;
+concept Int32OrFloat32 = std::same_as<T, std::int32_t> || std::same_as<T, std::float32_t>;
 
 struct AlignedFloatDeleter {
-    void operator()(float* ptr) const noexcept
+    void operator()(std::float32_t* ptr) const noexcept
     {
         ::operator delete[](ptr, std::align_val_t{cacheLineBytes});
     }
 };
 
-using AlignedFloatPtr = std::unique_ptr<float[], AlignedFloatDeleter>;
+using AlignedFloatPtr = std::unique_ptr<std::float32_t[], AlignedFloatDeleter>;
 
 inline auto make_aligned_floats(std::size_t count) -> AlignedFloatPtr
 {
     if (count > maxFloatCount)
         throw std::bad_array_new_length{};
 
-    auto* raw = static_cast<float*>(
-        ::operator new[](count * sizeof(float), std::align_val_t{cacheLineBytes}));
+    auto* raw = static_cast<std::float32_t*>(
+        ::operator new[](count * sizeof(std::float32_t), std::align_val_t{cacheLineBytes}));
     return AlignedFloatPtr{raw};
 }
 

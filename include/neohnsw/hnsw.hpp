@@ -10,6 +10,7 @@
 #include <expected>
 #include <random>
 #include <span>
+#include <stdfloat>
 #include <unordered_set>
 #include <vector>
 
@@ -56,12 +57,12 @@ public:
         -> std::expected<HnswIndex, IndexError>;
 
     // Inserts a finite vector with a unique external ID. Writes require exclusive access.
-    [[nodiscard]] auto insert(ExternalId id, std::span<const float> vector)
+    [[nodiscard]] auto insert(ExternalId id, std::span<const std::float32_t> vector)
         -> std::expected<void, IndexError>;
 
     // Returns up to k neighbors in increasing squared L2 order. Equal scores
     // are ordered by insertion order. Concurrent searches need separate contexts.
-    [[nodiscard]] auto search(std::span<const float> query, std::size_t k,
+    [[nodiscard]] auto search(std::span<const std::float32_t> query, std::size_t k,
                               HnswSearchContext& ctx, HnswSearchOptions options = {}) const
         -> std::expected<std::vector<SearchResult>, IndexError>;
 
@@ -76,9 +77,9 @@ private:
 
     HnswIndex(VectorStore&& store, HnswSearchContext&& construction, HnswOptions options) noexcept;
 
-    [[nodiscard]] auto score(const float* a, const float* b) const noexcept -> float;
+    [[nodiscard]] auto score(const std::float32_t* a, const std::float32_t* b) const noexcept -> std::float32_t;
 
-    void find_outgoing_links(Node& node, const float* row, std::size_t first_layer);
+    void find_outgoing_links(Node& node, const std::float32_t* row, std::size_t first_layer);
     void reserve_backlinks(const Node& node);
     void add_backlinks(InternalId new_id);
     [[nodiscard]] auto degree_limit(std::size_t layer) const noexcept -> std::size_t;

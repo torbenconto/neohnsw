@@ -15,7 +15,7 @@ The project includes a small [reference HNSW](include/neohnsw/hnsw.hpp) and a [m
 
 ## Use NeoHNSW
 
-You'll need CMake 3.20 or later and a compiler and standard library with C++23 support. From the NeoHNSW checkout, build and install the library into a local prefix.
+You'll need CMake 3.20 or later and a C++23 toolchain that provides `std::float32_t` from `<stdfloat>`. From the NeoHNSW checkout, build and install the library into a local prefix.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -41,15 +41,18 @@ Configure your application with `-DCMAKE_PREFIX_PATH="$HOME/.local"` so CMake ca
 
 #include <array>
 #include <iostream>
+#include <stdfloat>
 
 int main()
 {
+    using Vector2 = std::array<std::float32_t, 2>;
+
     auto index = neohnsw::MutableHnswIndex::create(2).value();
-    index.insert(101, std::array{1.0f, 0.0f}).value();
-    index.insert(202, std::array{0.0f, 1.0f}).value();
+    index.insert(101, Vector2{1, 0}).value();
+    index.insert(202, Vector2{0, 1}).value();
 
     auto context = neohnsw::HnswSearchContext::create(index.dim()).value();
-    const auto matches = index.search(std::array{1.0f, 0.0f}, 1, context).value();
+    const auto matches = index.search(Vector2{1, 0}, 1, context).value();
 
     for (const auto& match : matches)
         std::cout << match.id << ' ' << match.distance << '\n';

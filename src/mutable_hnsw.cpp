@@ -16,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <shared_mutex>
+#include <stdfloat>
 #include <unordered_map>
 #include <utility>
 
@@ -220,7 +221,7 @@ struct MutableHnswIndex::State {
           random(options.graph.seed),
           kernel(L2Simd::kernel()) {}
 
-    auto score(const float* a, const float* b) const noexcept -> float
+    auto score(const std::float32_t* a, const std::float32_t* b) const noexcept -> std::float32_t
     {
         return kernel(a, b, store.padded_dim());
     }
@@ -287,7 +288,7 @@ struct MutableHnswIndex::State {
         }
     }
 
-    void connect(Mutation& plan, InternalId id, std::size_t height, const float* row,
+    void connect(Mutation& plan, InternalId id, std::size_t height, const std::float32_t* row,
                  std::optional<InternalId> start, std::size_t count)
     {
         if (!start)
@@ -301,7 +302,7 @@ struct MutableHnswIndex::State {
         auto current = HnswTraversal::descend({measure(*start), *start}, top, first, links, measure);
 
         const auto vector_at = [&](InternalId peer) { return peer == id ? row : store.get(peer); };
-        const auto metric = [&](const float* a, const float* b) { return score(a, b); };
+        const auto metric = [&](const std::float32_t* a, const std::float32_t* b) { return score(a, b); };
 
         for (auto level = first;; --level) {
             const auto ef = std::min(count, options.graph.ef_construction);
@@ -340,7 +341,7 @@ struct MutableHnswIndex::State {
         }
     }
 
-    auto prepare_vector(std::span<const float> vector) -> std::expected<const float*, IndexError>
+    auto prepare_vector(std::span<const std::float32_t> vector) -> std::expected<const std::float32_t*, IndexError>
     {
         if (vector.size() != store.dim())
             return std::unexpected(IndexError::DimensionMismatchError);
@@ -349,7 +350,8 @@ struct MutableHnswIndex::State {
         return construction.query_.prepare_query(vector);
     }
 
-    auto insert(Writer& writer, ExternalId external_id, std::span<const float> vector, const float* row)
+    auto insert(Writer& writer, ExternalId external_id,
+                std::span<const std::float32_t> vector, const std::float32_t* row)
         -> std::expected<void, IndexError>
     {
         const bool reuse = !free_slots.empty();
@@ -412,7 +414,7 @@ struct MutableHnswIndex::State {
         return {};
     }
 
-    void relink(Writer& writer, InternalId slot, std::span<const float> vector, const float* row,
+    void relink(Writer& writer, InternalId slot, std::span<const std::float32_t> vector, const std::float32_t* row,
                 ExternalId new_id)
     {
         auto& node = nodes[slot];
@@ -455,7 +457,7 @@ struct MutableHnswIndex::State {
         return 16.0 * std::numeric_limits<double>::epsilon() * static_cast<double>(store.dim() + 1);
     }
 
-    auto cached_limit(InternalId id, std::span<const float> vector, const float* padded,
+    auto cached_limit(InternalId id, std::span<const std::float32_t> vector, const std::float32_t* padded,
                       double motion) const -> double
     {
         const auto& node = nodes[id];
@@ -471,8 +473,8 @@ struct MutableHnswIndex::State {
 
         const auto tolerance = interval_tolerance();
         const auto steps = static_cast<double>(store.padded_dim()) + 4.0;
-        const auto relative_error = steps * std::numeric_limits<float>::epsilon();
-        const auto absolute_error = steps * std::numeric_limits<float>::min();
+        const auto relative_error = steps * std::numeric_limits<std::float32_t>::epsilon();
+        const auto absolute_error = steps * std::numeric_limits<std::float32_t>::min();
 
         for (const auto& probe : certificate.probes) {
             const auto* probe_row = store.get(probe.id);
@@ -491,7 +493,7 @@ struct MutableHnswIndex::State {
         return node.motion_limit;
     }
 
-    void remember_intervals(InternalId id, std::span<const float> vector)
+    void remember_intervals(InternalId id, std::span<const std::float32_t> vector)
     {
         const auto& node = nodes[id];
         if (!certificates.empty()) {
@@ -549,7 +551,7 @@ struct MutableHnswIndex::State {
         certificates[id % certificates.size()] = std::move(certificate);
     }
 
-    auto row_only_limit(InternalId id, std::span<const float> vector, double motion) const -> double
+    auto row_only_limit(InternalId id, std::span<const std::float32_t> vector, double motion) const -> double
     {
         constexpr std::size_t max_degree = std::numeric_limits<std::uint32_t>::digits;
         const auto& node = nodes[id];
@@ -564,7 +566,7 @@ struct MutableHnswIndex::State {
         const std::span old_row{store.get(id), store.dim()};
         const auto count = layer.out.size();
         std::array<double, max_degree> old_scores;
-        std::array<const float*, max_degree> probes;
+        std::array<const std::float32_t*, max_degree> probes;
 
         for (std::size_t i = 0; i < count; ++i) {
             probes[i] = store.get(layer.out[i]);
@@ -582,7 +584,7 @@ struct MutableHnswIndex::State {
         const auto tolerance = interval_tolerance();
         std::array<std::uint32_t, max_degree> cached{};
         std::array<std::array<double, max_degree>, max_degree> probe_scores;
-        std::span<const float> first_supported;
+        std::span<const std::float32_t> first_supported;
         bool distinct_probes = false;
 
         for (std::size_t i = 0; i < count; ++i) {
@@ -684,7 +686,7 @@ auto MutableHnswIndex::create(std::size_t dim, MutableHnswOptions options)
     return MutableHnswIndex{std::make_unique<State>(std::move(*store), std::move(*construction), options)};
 }
 
-auto MutableHnswIndex::insert(ExternalId id, std::span<const float> vector) -> std::expected<void, IndexError>
+auto MutableHnswIndex::insert(ExternalId id, std::span<const std::float32_t> vector) -> std::expected<void, IndexError>
 {
     if (!state_)
         return std::unexpected(IndexError::InvalidStateError);
@@ -700,7 +702,7 @@ auto MutableHnswIndex::insert(ExternalId id, std::span<const float> vector) -> s
     return state.insert(writer, id, vector, *row);
 }
 
-auto MutableHnswIndex::get(ExternalId id) const -> std::expected<std::vector<float>, IndexError>
+auto MutableHnswIndex::get(ExternalId id) const -> std::expected<std::vector<std::float32_t>, IndexError>
 {
     if (!state_)
         return std::unexpected(IndexError::InvalidStateError);
@@ -712,10 +714,10 @@ auto MutableHnswIndex::get(ExternalId id) const -> std::expected<std::vector<flo
         return std::unexpected(IndexError::InvalidIdError);
 
     const auto* row = state.store.get(mapping->second);
-    return std::vector<float>(row, row + dim());
+    return std::vector<std::float32_t>(row, row + dim());
 }
 
-auto MutableHnswIndex::upsert(ExternalId id, std::span<const float> vector)
+auto MutableHnswIndex::upsert(ExternalId id, std::span<const std::float32_t> vector)
     -> std::expected<UpsertResult, IndexError>
 {
     if (!state_)
@@ -767,7 +769,7 @@ auto MutableHnswIndex::upsert(ExternalId id, std::span<const float> vector)
     return UpsertResult::Relinked;
 }
 
-auto MutableHnswIndex::replace(ExternalId old_id, ExternalId new_id, std::span<const float> vector)
+auto MutableHnswIndex::replace(ExternalId old_id, ExternalId new_id, std::span<const std::float32_t> vector)
     -> std::expected<void, IndexError>
 {
     if (!state_)
@@ -825,7 +827,7 @@ auto MutableHnswIndex::erase(ExternalId id) -> bool
     return true;
 }
 
-auto MutableHnswIndex::search(std::span<const float> query, std::size_t k, HnswSearchContext& ctx,
+auto MutableHnswIndex::search(std::span<const std::float32_t> query, std::size_t k, HnswSearchContext& ctx,
                             HnswSearchOptions options) const
     -> std::expected<std::vector<SearchResult>, IndexError>
 {

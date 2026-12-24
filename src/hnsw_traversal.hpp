@@ -10,6 +10,7 @@
 #include <random>
 #include <span>
 #include <stdexcept>
+#include <stdfloat>
 #include <vector>
 
 namespace neohnsw::detail {
@@ -34,9 +35,9 @@ inline auto valid_hnsw_options(HnswOptions options) noexcept -> bool
            options.ef_construction >= options.m;
 }
 
-inline auto finite_vector(std::span<const float> vector) noexcept -> bool
+inline auto finite_vector(std::span<const std::float32_t> vector) noexcept -> bool
 {
-    return std::ranges::all_of(vector, [](float value) { return std::isfinite(value); });
+    return std::ranges::all_of(vector, [](std::float32_t value) { return std::isfinite(value); });
 }
 
 inline auto sample_level(std::mt19937& random, std::size_t m) -> std::size_t

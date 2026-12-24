@@ -12,6 +12,7 @@
 #include <expected>
 #include <limits>
 #include <span>
+#include <stdfloat>
 #include <utility>
 #include <vector>
 
@@ -21,14 +22,14 @@ namespace detail {
 
 // Widen the heap cutoff for rounding in the subtraction, square and up to dim additions.
 // Keep subnormal terms and disable pruning if the relative error bound is uninformative.
-inline auto l2_pruning_cutoff(float worst, std::size_t dim) noexcept -> float
+inline auto l2_pruning_cutoff(std::float32_t worst, std::size_t dim) noexcept -> std::float32_t
 {
-    const float steps = static_cast<float>(dim) + 4.0f;
-    const float error = steps * std::numeric_limits<float>::epsilon();
+    const std::float32_t steps = static_cast<std::float32_t>(dim) + 4.0f32;
+    const std::float32_t error = steps * std::numeric_limits<std::float32_t>::epsilon();
 
-    if (error >= 1.0f)
-        return std::numeric_limits<float>::infinity();
-    return (worst + steps * std::numeric_limits<float>::min()) / (1.0f - error);
+    if (error >= 1.0f32)
+        return std::numeric_limits<std::float32_t>::infinity();
+    return (worst + steps * std::numeric_limits<std::float32_t>::min()) / (1.0f32 - error);
 }
 
 template <DistanceMetric Metric>
@@ -37,7 +38,7 @@ auto distance_kernel() noexcept
     if constexpr (std::same_as<Metric, L2Simd>)
         return L2Simd::kernel();
     else
-        return [](const float* a, const float* b, std::size_t dim) noexcept {
+        return [](const std::float32_t* a, const std::float32_t* b, std::size_t dim) noexcept {
             return Metric::compute(a, b, dim);
         };
 }
@@ -57,7 +58,7 @@ public:
         return BruteForceIndex{std::move(*store)};
     }
 
-    [[nodiscard]] auto add(ExternalId ext_id, std::span<const float> vec)
+    [[nodiscard]] auto add(ExternalId ext_id, std::span<const std::float32_t> vec)
         -> std::expected<void, IndexError>
     {
         if (vec.size() != store_.dim())
@@ -90,9 +91,9 @@ public:
         return {};
     }
 
-    // Built-in L2 metrics rescore contenders in double before rounding to float.
+    // Built-in L2 metrics rescore contenders in double before rounding to float32.
     // Equal returned distances are ordered by increasing InternalId.
-    [[nodiscard]] auto search(std::span<const float> query, std::size_t k, SearchContext& ctx) const
+    [[nodiscard]] auto search(std::span<const std::float32_t> query, std::size_t k, SearchContext& ctx) const
         -> std::expected<std::vector<SearchResult>, IndexError>
     {
         if (ctx.dim() != store_.dim())
@@ -112,19 +113,19 @@ public:
 
         heap.reserve(limit);
 
-        const float* q = *prepared;
+        const std::float32_t* q = *prepared;
         const std::size_t padded_dim = store_.padded_dim();
         const auto compute = detail::distance_kernel<Metric>();
         constexpr bool is_l2 = std::same_as<Metric, L2Scalar> || std::same_as<Metric, L2Simd>;
-        float cutoff = std::numeric_limits<float>::infinity();
+        std::float32_t cutoff = std::numeric_limits<std::float32_t>::infinity();
         std::size_t i = 0;
 
         while (i < count) {
             const auto end = i + std::min(VectorStore::vectorsPerPage, count - i);
-            const float* row = store_.get(static_cast<InternalId>(i));
+            const std::float32_t* row = store_.get(static_cast<InternalId>(i));
 
             for (; i < end; ++i, row += padded_dim) {
-                float distance;
+                std::float32_t distance;
                 if constexpr (is_l2) {
                     if (heap.size() == limit && compute(q, row, padded_dim) > cutoff)
                         continue;
@@ -135,7 +136,7 @@ public:
                 }
 
                 const Candidate candidate{
-                    std::isnan(distance) ? std::numeric_limits<float>::infinity() : distance,
+                    std::isnan(distance) ? std::numeric_limits<std::float32_t>::infinity() : distance,
                     static_cast<InternalId>(i),
                 };
 

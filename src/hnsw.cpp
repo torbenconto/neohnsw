@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <functional>
+#include <stdfloat>
 #include <utility>
 
 namespace neohnsw {
@@ -67,19 +68,19 @@ HnswIndex::HnswIndex(VectorStore&& store, HnswSearchContext&& construction, Hnsw
 {
 }
 
-auto HnswIndex::score(const float* a, const float* b) const noexcept -> float
+auto HnswIndex::score(const std::float32_t* a, const std::float32_t* b) const noexcept -> std::float32_t
 {
     return kernel_(a, b, store_.padded_dim());
 }
 
-void HnswIndex::find_outgoing_links(Node& node, const float* row, std::size_t first_layer)
+void HnswIndex::find_outgoing_links(Node& node, const std::float32_t* row, std::size_t first_layer)
 {
     const auto ef = std::min(options_.ef_construction, size());
 
     const auto links = [&](InternalId id, std::size_t layer) { return std::span{nodes_[id].layers[layer]}; };
     const auto measure = [&](InternalId id) { return score(row, store_.get(id)); };
     const auto vector_at = [&](InternalId id) { return store_.get(id); };
-    const auto metric = [&](const float* a, const float* b) { return score(a, b); };
+    const auto metric = [&](const std::float32_t* a, const std::float32_t* b) { return score(a, b); };
 
     const auto top = nodes_[entry_].layers.size() - 1;
     auto entry = HnswTraversal::descend({measure(entry_), entry_}, top, first_layer, links, measure);
@@ -119,7 +120,7 @@ void HnswIndex::reserve_backlinks(const Node& node)
 void HnswIndex::add_backlinks(InternalId new_id)
 {
     const auto row = [&](InternalId id) { return store_.get(id); };
-    const auto metric = [&](const float* a, const float* b) { return score(a, b); };
+    const auto metric = [&](const std::float32_t* a, const std::float32_t* b) { return score(a, b); };
 
     const auto& layers = nodes_[new_id].layers;
     for (std::size_t layer = 0; layer < layers.size(); ++layer) {
@@ -131,7 +132,7 @@ void HnswIndex::add_backlinks(InternalId new_id)
     }
 }
 
-auto HnswIndex::insert(ExternalId id, std::span<const float> vector)
+auto HnswIndex::insert(ExternalId id, std::span<const std::float32_t> vector)
     -> std::expected<void, IndexError>
 {
     const auto prepared = construction_.query_.prepare_query(vector);
@@ -179,7 +180,7 @@ auto HnswIndex::insert(ExternalId id, std::span<const float> vector)
     return {};
 }
 
-auto HnswIndex::search(std::span<const float> query, std::size_t k, HnswSearchContext& ctx,
+auto HnswIndex::search(std::span<const std::float32_t> query, std::size_t k, HnswSearchContext& ctx,
                        HnswSearchOptions options) const
     -> std::expected<std::vector<SearchResult>, IndexError>
 {

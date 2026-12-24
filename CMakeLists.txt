@@ -29,14 +29,15 @@ if(NEOHNSW_ENABLE_SIMD)
     include(CheckCXXSourceCompiles)
     check_cxx_source_compiles([=[
         #include <experimental/simd>
+        #include <stdfloat>
         int main() {
             namespace simd = std::experimental;
-            simd::fixed_size_simd<float, 16> x{0.0f};
+            simd::fixed_size_simd<std::float32_t, 16> x{0.0f32};
             return simd::reduce(simd::fma(x, x, x)) != 0;
         }
-    ]=] NEOHNSW_HAS_SIMD)
+    ]=] NEOHNSW_HAS_FLOAT32_SIMD)
 endif()
-if(NEOHNSW_ENABLE_SIMD AND NEOHNSW_HAS_SIMD AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+if(NEOHNSW_ENABLE_SIMD AND NEOHNSW_HAS_FLOAT32_SIMD AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
     set(NEOHNSW_SIMD_AVAILABLE ON)
     target_sources(neohnsw PRIVATE src/distance_simd.cpp)

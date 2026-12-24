@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <istream>
+#include <stdfloat>
 #include <string>
 #include <utility>
 
@@ -64,8 +65,8 @@ auto load_xvecs(std::string_view path, std::size_t max_rows) -> std::expected<Ve
     return read_xvecs<T>(file, static_cast<std::size_t>(file_size), max_rows);
 }
 
-template auto load_xvecs<float>(std::string_view, std::size_t)
-    -> std::expected<VectorDataset<float>, IOError>;
+template auto load_xvecs<std::float32_t>(std::string_view, std::size_t)
+    -> std::expected<VectorDataset<std::float32_t>, IOError>;
 
 template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<std::int32_t>, IOError>;

@@ -3,6 +3,7 @@
 #include <neohnsw/hnsw.hpp>
 
 #include <memory>
+#include <stdfloat>
 
 namespace neohnsw {
 
@@ -29,20 +30,20 @@ public:
     auto operator=(MutableHnswIndex&&) noexcept -> MutableHnswIndex&;
     ~MutableHnswIndex();
 
-    [[nodiscard]] auto insert(ExternalId id, std::span<const float> vector)
+    [[nodiscard]] auto insert(ExternalId id, std::span<const std::float32_t> vector)
         -> std::expected<void, IndexError>;
-    [[nodiscard]] auto get(ExternalId id) const -> std::expected<std::vector<float>, IndexError>;
-    [[nodiscard]] auto upsert(ExternalId id, std::span<const float> vector)
+    [[nodiscard]] auto get(ExternalId id) const -> std::expected<std::vector<std::float32_t>, IndexError>;
+    [[nodiscard]] auto upsert(ExternalId id, std::span<const std::float32_t> vector)
         -> std::expected<UpsertResult, IndexError>;
 
     // Atomically retire an existing ID and insert its replacement using the same slot.
-    [[nodiscard]] auto replace(ExternalId old_id, ExternalId new_id, std::span<const float> vector)
+    [[nodiscard]] auto replace(ExternalId old_id, ExternalId new_id, std::span<const std::float32_t> vector)
         -> std::expected<void, IndexError>;
 
     [[nodiscard]] auto erase(ExternalId id) -> bool;
 
     // A search sees one committed state. Give each concurrent reader its own context.
-    [[nodiscard]] auto search(std::span<const float> query, std::size_t k,
+    [[nodiscard]] auto search(std::span<const std::float32_t> query, std::size_t k,
                              HnswSearchContext& ctx, HnswSearchOptions options = {}) const
         -> std::expected<std::vector<SearchResult>, IndexError>;
 

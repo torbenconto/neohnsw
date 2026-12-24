@@ -7,6 +7,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <stdfloat>
 #include <vector>
 
 namespace neohnsw {
@@ -26,11 +27,11 @@ public:
     [[nodiscard]] static auto create(std::size_t dim, bool normalize = false)
         -> std::expected<VectorStore, IndexError>;
 
-    [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, IndexError>;
-    [[nodiscard]] auto at(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
+    [[nodiscard]] auto append(std::span<const std::float32_t> vec) -> std::expected<InternalId, IndexError>;
+    [[nodiscard]] auto at(InternalId id) const noexcept -> std::expected<const std::float32_t*, IndexError>;
 
     // Requires id < size().
-    [[nodiscard]] auto get(InternalId id) const noexcept -> const float*
+    [[nodiscard]] auto get(InternalId id) const noexcept -> const std::float32_t*
     {
         assert(id < count_);
         return std::assume_aligned<cacheLineBytes>(row(id));
@@ -44,9 +45,9 @@ private:
     friend class MutableHnswIndex;
 
     // The mutable index validates the slot and keeps rows unnormalized.
-    void overwrite(InternalId id, std::span<const float> vec) noexcept;
+    void overwrite(InternalId id, std::span<const std::float32_t> vec) noexcept;
 
-    auto row(std::size_t i) const noexcept -> float*
+    auto row(std::size_t i) const noexcept -> std::float32_t*
     {
         return pages_[i / vectorsPerPage].get() + (i % vectorsPerPage) * padded_dim_;
     }

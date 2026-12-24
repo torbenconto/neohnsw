@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <stdfloat>
 #include <utility>
 
 namespace neohnsw {
@@ -21,7 +22,7 @@ auto VectorStore::create(std::size_t dim, bool normalize) -> std::expected<Vecto
     return VectorStore{dim, normalize};
 }
 
-auto VectorStore::append(std::span<const float> vec) -> std::expected<InternalId, IndexError>
+auto VectorStore::append(std::span<const std::float32_t> vec) -> std::expected<InternalId, IndexError>
 {
     if (vec.size() != dim_)
         return std::unexpected(IndexError::DimensionMismatchError);
@@ -49,20 +50,20 @@ auto VectorStore::append(std::span<const float> vec) -> std::expected<InternalId
     auto* dest = row(id);
 
     if (normalize_) {
-        std::transform(vec.begin(), vec.end(), dest, [inverse_norm](float value) {
-            return static_cast<float>(value * inverse_norm);
+        std::transform(vec.begin(), vec.end(), dest, [inverse_norm](std::float32_t value) {
+            return static_cast<std::float32_t>(value * inverse_norm);
         });
     } else {
-        std::memcpy(dest, vec.data(), dim_ * sizeof(float));
+        std::memcpy(dest, vec.data(), vec.size_bytes());
     }
 
-    std::fill(dest + dim_, dest + padded_dim_, 0.0f);
+    std::fill(dest + dim_, dest + padded_dim_, 0.0f32);
 
     ++count_;
     return id;
 }
 
-auto VectorStore::at(InternalId id) const noexcept -> std::expected<const float*, IndexError>
+auto VectorStore::at(InternalId id) const noexcept -> std::expected<const std::float32_t*, IndexError>
 {
     if (id >= count_)
         return std::unexpected(IndexError::InvalidIdError);
@@ -70,7 +71,7 @@ auto VectorStore::at(InternalId id) const noexcept -> std::expected<const float*
     return get(id);
 }
 
-void VectorStore::overwrite(InternalId id, std::span<const float> vec) noexcept
+void VectorStore::overwrite(InternalId id, std::span<const std::float32_t> vec) noexcept
 {
     assert(!normalize_ && id < count_ && vec.size() == dim_);
     std::memcpy(row(id), vec.data(), vec.size_bytes());
@@ -115,7 +116,7 @@ auto SearchContext::create(std::size_t dim) -> std::expected<SearchContext, Inde
 
     const auto padded_dim = pad_dimension(dim);
     auto padded_query = make_aligned_floats(padded_dim);
-    std::fill_n(padded_query.get(), padded_dim, 0.0f);
+    std::fill_n(padded_query.get(), padded_dim, 0.0f32);
 
     return SearchContext{dim, padded_dim, std::move(padded_query)};
 }
@@ -127,8 +128,8 @@ SearchContext::SearchContext(std::size_t dim, std::size_t padded_dim, AlignedFlo
 {
 }
 
-auto SearchContext::prepare_query(std::span<const float> query) noexcept
-    -> std::expected<const float*, IndexError>
+auto SearchContext::prepare_query(std::span<const std::float32_t> query) noexcept
+    -> std::expected<const std::float32_t*, IndexError>
 {
     if (!padded_query_)
         return std::unexpected(IndexError::InvalidStateError);
