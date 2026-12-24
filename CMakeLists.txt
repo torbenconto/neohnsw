@@ -17,8 +17,10 @@ add_library(neohnsw
     src/mutable_hnsw.cpp
     src/store.cpp
 )
+add_library(neohnsw::neohnsw ALIAS neohnsw)
 
-target_include_directories(neohnsw PUBLIC include)
+target_compile_features(neohnsw PUBLIC cxx_std_23)
+target_include_directories(neohnsw PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_link_libraries(neohnsw PRIVATE Threads::Threads)
 target_compile_options(neohnsw PRIVATE ${neohnsw_warnings})
 
@@ -44,6 +46,29 @@ if(NEOHNSW_ENABLE_SIMD AND NEOHNSW_HAS_SIMD AND CMAKE_CXX_COMPILER_ID MATCHES "G
 else()
     target_compile_definitions(neohnsw PRIVATE NEOHNSW_DISABLE_SIMD)
 endif()
+
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    return()
+endif()
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+target_include_directories(neohnsw PUBLIC "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+set(neohnsw_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/neohnsw")
+
+install(TARGETS neohnsw EXPORT neohnswTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(DIRECTORY include/neohnsw DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(EXPORT neohnswTargets NAMESPACE neohnsw:: DESTINATION "${neohnsw_package_dir}")
+
+configure_package_config_file(cmake/neohnswConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/neohnswConfig.cmake"
+    INSTALL_DESTINATION "${neohnsw_package_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/neohnswConfig.cmake"
+    DESTINATION "${neohnsw_package_dir}")
 
 set(SIFTSMALL_DIR "${PROJECT_SOURCE_DIR}/data/siftsmall" CACHE PATH "Directory containing the extracted SIFTsmall dataset")
 add_custom_target(fetch_siftsmall
