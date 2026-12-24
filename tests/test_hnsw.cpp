@@ -53,7 +53,7 @@ TEST(Hnsw, ValidatesRequestsAndOrdersTiesByInsertion)
     // Check k = 0 with a populated index.
     EXPECT_TRUE(index.search(zero, 0, ctx).value().empty());
 
-    // Even with ef_search = 1, asking for five neighbors returns all three rows.
+    // Even with ef_search = 1, k=5 returns all three rows.
     const auto found = index.search(zero, 5, ctx, {.ef_search = 1}).value();
     ASSERT_EQ(found.size(), 3u);
 
