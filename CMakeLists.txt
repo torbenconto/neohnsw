@@ -45,42 +45,10 @@ else()
     target_compile_definitions(neohnsw PRIVATE NEOHNSW_DISABLE_SIMD)
 endif()
 
-foreach(bench IN ITEMS bench_search bench_mutable bench_wikipedia_churn)
-    add_executable(${bench} EXCLUDE_FROM_ALL benchmarks/${bench}.cpp)
-    target_link_libraries(${bench} PRIVATE neohnsw Threads::Threads)
-    target_compile_options(${bench} PRIVATE ${neohnsw_warnings})
-endforeach()
-set(NEOHNSW_HNSWLIB_DIR "" CACHE PATH "Optional hnswlib source directory for the Wikipedia benchmark")
-if(NEOHNSW_HNSWLIB_DIR)
-    target_include_directories(bench_wikipedia_churn SYSTEM PRIVATE "${NEOHNSW_HNSWLIB_DIR}")
-    target_compile_definitions(bench_wikipedia_churn PRIVATE NEOHNSW_COMPARE_HNSWLIB)
-endif()
-option(NEOHNSW_BENCH_NATIVE "Compile the Wikipedia benchmark and external header baseline for this CPU" OFF)
-if(NEOHNSW_BENCH_NATIVE)
-    target_compile_options(bench_wikipedia_churn PRIVATE -march=native)
-endif()
-
-set(WIKIPEDIA_DIR "${PROJECT_BINARY_DIR}/datasets/wikipedia100k" CACHE PATH "Pinned Wikipedia-Cohere slices")
-add_custom_target(fetch_wikipedia_slice
-    COMMAND "${CMAKE_COMMAND}" "-DWIKIPEDIA_DIR=${WIKIPEDIA_DIR}" -DFETCH=ON
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WikipediaSlice.cmake"
-    USES_TERMINAL VERBATIM)
-
 set(SIFTSMALL_DIR "${PROJECT_SOURCE_DIR}/data/siftsmall" CACHE PATH "Directory containing the extracted SIFTsmall dataset")
-set(siftsmall_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SiftSmall.cmake")
 add_custom_target(fetch_siftsmall
-    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -DFETCH=ON -P "${siftsmall_script}"
-    USES_TERMINAL VERBATIM)
-add_custom_target(benchmark
-    COMMAND bench_search
-    USES_TERMINAL VERBATIM)
-add_custom_target(benchmark_siftsmall
-    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -P "${siftsmall_script}"
-    COMMAND bench_search "${SIFTSMALL_DIR}"
-    USES_TERMINAL VERBATIM)
-add_custom_target(benchmark_mutable_siftsmall
-    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -P "${siftsmall_script}"
-    COMMAND bench_mutable "${SIFTSMALL_DIR}"
+    COMMAND "${CMAKE_COMMAND}" "-DSIFTSMALL_DIR=${SIFTSMALL_DIR}" -DFETCH=ON
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SiftSmall.cmake"
     USES_TERMINAL VERBATIM)
 
 option(BUILD_TESTING "Build the neohnsw test suite" ON)
