@@ -25,6 +25,7 @@ public:
     // Normalized stores reject zero and non-finite vectors and store unit-length rows.
     [[nodiscard]] static auto create(std::size_t dim, bool normalize = false)
         -> std::expected<VectorStore, IndexError>;
+
     [[nodiscard]] auto append(std::span<const float> vec) -> std::expected<InternalId, IndexError>;
     [[nodiscard]] auto at(InternalId id) const noexcept -> std::expected<const float*, IndexError>;
 

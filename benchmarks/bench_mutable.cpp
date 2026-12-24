@@ -39,6 +39,7 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
     auto exact = neohnsw::BruteForceIndex<neohnsw::L2Simd>::create(vectors.dim).value();
     auto exact_ctx = neohnsw::SearchContext::create(vectors.dim).value();
     auto ctx = neohnsw::HnswSearchContext::create(vectors.dim).value();
+
     for (auto i = first_live; i < first_live + live_count; ++i)
         exact.add(i, vectors.row(i)).value();
 
@@ -50,16 +51,19 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
         std::size_t hits = 0;
         std::vector<double> times;
         times.reserve(queries.count);
+
         for (std::size_t i = 0; i < queries.count; ++i) {
             const auto start = Clock::now();
             const auto results = index.search(queries.row(i), k, ctx, {.ef_search = ef}).value();
             times.push_back(micros(start));
+
             for (const auto& candidate : results) {
                 if (candidate.id < first_live || candidate.id >= first_live + live_count)
                     throw std::runtime_error("Search returned an ID outside the live set");
                 hits += std::ranges::find(truth[i], candidate.id, &neohnsw::SearchResult::id) != truth[i].end();
             }
         }
+
         std::ranges::sort(times);
         const auto recall = static_cast<double>(hits) / static_cast<double>(k * queries.count);
         std::printf("  ef=%-3zu recall@10=%.3f  query p50=%6.2f us  p99=%6.2f us\n",
@@ -73,6 +77,7 @@ void report_recall(const neohnsw::MutableHnswIndex& index, const Dataset& vector
 void replay(const Dataset& base, const Dataset& queries, bool row_only)
 {
     auto index = neohnsw::MutableHnswIndex::create(base.dim, {.graph = {}, .row_only_upserts = row_only}).value();
+
     for (std::size_t id = 0; id < live_count; ++id)
         index.insert(id, base.row(id)).value();
 
@@ -80,6 +85,7 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
     std::iota(ids.begin(), ids.end(), 0);
     std::mt19937 random{42};
     std::shuffle(ids.begin(), ids.end(), random);
+
     Dataset updated = base;
     std::vector<double> update_times;
     update_times.reserve(edits_per_round * rounds);
@@ -90,18 +96,22 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
         for (const auto id : std::span{ids}.first(edits_per_round)) {
             const auto anchor = base.row(live_count + id % (base.count - live_count));
             auto vector = updated.row(id);
+
             for (std::size_t j = 0; j < vector.size(); ++j)
                 vector[j] = std::lerp(vector[j], anchor[j], 0.001f);
+
             const auto start = Clock::now();
             const auto path = index.upsert(id, vector).value();
             const auto elapsed = micros(start);
             update_times.push_back(elapsed);
+
             if (path == neohnsw::UpsertResult::RowOnly)
                 row_times.push_back(elapsed);
             else if (path == neohnsw::UpsertResult::Relinked)
                 relink_times.push_back(elapsed);
         }
     }
+
     std::ranges::sort(update_times);
     std::printf("%s after %zu nearby updates, row-only=%zu, write p50=%.2f us  p99=%.2f us\n",
                 row_only ? "interval gate" : "full relink", update_times.size(), row_times.size(),
@@ -117,6 +127,7 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
     const auto replacements = base.count - live_count;
     std::vector<double> delete_times;
     delete_times.reserve(replacements);
+
     for (std::size_t id = 0; id < replacements; ++id) {
         const auto start = Clock::now();
         if (!index.erase(id))
@@ -124,6 +135,7 @@ void replay(const Dataset& base, const Dataset& queries, bool row_only)
         delete_times.push_back(micros(start));
         index.insert(live_count + id, base.row(live_count + id)).value();
     }
+
     std::ranges::sort(delete_times);
     std::printf("after %zu FIFO replacements, slots=%zu, erase p50=%.2f us  p99=%.2f us\n",
                 replacements, index.slot_count(), percentile(delete_times, 50), percentile(delete_times, 99));

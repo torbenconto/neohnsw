@@ -20,6 +20,7 @@ void reserve_extra(std::vector<T>& values, std::size_t extra)
     const auto available = values.max_size() - values.size();
     if (extra > available)
         throw std::length_error("HNSW capacity exhausted");
+
     const auto needed = values.size() + extra;
     if (needed > values.capacity()) {
         const auto growth = std::min(std::max(values.size(), std::size_t{1}), available);
@@ -42,8 +43,10 @@ inline auto sample_level(std::mt19937& random, std::size_t m) -> std::size_t
 {
     std::uniform_int_distribution<std::size_t> promote(0, m - 1);
     std::size_t level = 0;
+
     while (promote(random) == 0)
         ++level;
+
     return level;
 }
 
@@ -56,6 +59,7 @@ struct HnswTraversal {
             return std::unexpected(IndexError::DimensionMismatchError);
         if (options.ef_search == 0)
             return std::unexpected(IndexError::InvalidOptionsError);
+
         return {};
     }
 
@@ -65,16 +69,19 @@ struct HnswTraversal {
         for (auto layer = top; layer > stop; --layer) {
             for (;;) {
                 auto next = current;
+
                 for (const auto id : links(current.id, layer)) {
                     const Candidate candidate{measure(id), id};
                     if (candidate < next)
                         next = candidate;
                 }
+
                 if (next.id == current.id)
                     break;
                 current = next;
             }
         }
+
         return current;
     }
 
@@ -83,9 +90,11 @@ struct HnswTraversal {
         -> std::vector<Candidate>&
     {
         constexpr auto nearer_first = [](const Candidate& a, const Candidate& b) { return b < a; };
+
         ctx.begin_layer(slots);
         auto& frontier = ctx.frontier_;
         auto& best = ctx.best_;
+
         ctx.mark_visited(entry.id);
         frontier.push_back(entry);
         best.push_back(entry);
@@ -94,18 +103,21 @@ struct HnswTraversal {
             const auto current = frontier.front();
             if (best.size() == ef && current.distance > best.front().distance)
                 break;
+
             std::pop_heap(frontier.begin(), frontier.end(), nearer_first);
             frontier.pop_back();
 
             for (const auto id : links(current.id, layer)) {
                 if (!ctx.mark_visited(id))
                     continue;
+
                 const Candidate candidate{measure(id), id};
                 if (best.size() == ef && !(candidate < best.front()))
                     continue;
 
                 frontier.push_back(candidate);
                 std::push_heap(frontier.begin(), frontier.end(), nearer_first);
+
                 if (best.size() == ef) {
                     std::pop_heap(best.begin(), best.end());
                     best.back() = candidate;
@@ -115,6 +127,7 @@ struct HnswTraversal {
                 std::push_heap(best.begin(), best.end());
             }
         }
+
         return best;
     }
 
@@ -124,10 +137,12 @@ struct HnswTraversal {
     {
         const auto nearest = candidates.first(std::min(k, candidates.size()));
         std::partial_sort(candidates.begin(), nearest.end(), candidates.end(), less);
+
         std::vector<SearchResult> results;
         results.reserve(nearest.size());
         for (const auto& [distance, id] : nearest)
             results.push_back({external_id(id), distance});
+
         return results;
     }
 
@@ -136,6 +151,7 @@ struct HnswTraversal {
     {
         links.clear();
         links.reserve(std::min(limit, candidates.size()));
+
         if (candidates.size() <= limit) {
             for (const auto& candidate : candidates)
                 links.push_back(candidate.id);
@@ -163,11 +179,13 @@ struct HnswTraversal {
             links.push_back(incoming);
             return;
         }
+
         const auto* source = row(owner);
         candidates.clear();
         for (const auto target : links)
             candidates.push_back({score(source, row(target)), target});
         candidates.push_back({score(source, row(incoming)), incoming});
+
         std::sort(candidates.begin(), candidates.end());
         select_neighbors(candidates, limit, links, row, score);
     }

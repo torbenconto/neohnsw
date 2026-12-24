@@ -45,17 +45,21 @@ auto load_prefix(const std::filesystem::path& path, std::size_t exact_rows) -> D
     constexpr auto header_bytes = 2 * sizeof(std::uint32_t);
     constexpr auto row_bytes = dim * sizeof(float);
     static_assert(std::endian::native == std::endian::little);
+
     if (bytes != header_bytes + exact_rows * row_bytes)
         throw std::runtime_error("Unexpected Wikipedia slice size");
+
     std::ifstream input(path, std::ios::binary);
     std::array<std::uint32_t, 2> header{};
     input.read(reinterpret_cast<char*>(header.data()), header_bytes);
     if (!input || header[0] < exact_rows || header[1] != dim)
         throw std::runtime_error("Invalid Big ANN header");
+
     Dataset data{.dim = dim, .count = exact_rows, .data = std::vector<float>(exact_rows * dim)};
     input.read(reinterpret_cast<char*>(data.data.data()), static_cast<std::streamsize>(exact_rows * row_bytes));
     if (!input)
         throw std::runtime_error("Truncated Wikipedia data");
+
     // The source benchmark uses inner product. Compare normalized vectors using squared L2.
     // Normalize directly to avoid duplicating all pages in the loader.
     for (std::size_t i = 0; i < exact_rows; ++i) {
@@ -63,12 +67,15 @@ auto load_prefix(const std::filesystem::path& path, std::size_t exact_rows) -> D
         double sum = 0.0;
         for (const double value : values)
             sum += value * value;
+
         if (sum == 0.0 || !std::isfinite(sum))
             throw std::runtime_error("Invalid Wikipedia embedding");
+
         const auto inverse = 1.0 / std::sqrt(sum);
         for (auto& value : values)
             value = static_cast<float>(value * inverse);
     }
+
     return data;
 }
 
@@ -104,12 +111,14 @@ auto make_trace(const Dataset& base, std::size_t live, std::size_t count, std::s
     };
     trace.writes.reserve(count);
     std::iota(trace.final_ids.begin(), trace.final_ids.end(), 0);
+
     std::mt19937 random{42};
     std::uniform_int_distribution<std::size_t> hot{0, hot_count - 1};
     std::uniform_int_distribution<std::size_t> cold{hot_count, live - 1};
     const bool fifo = workload == "fifo";
     const bool burst = workload == "burst";
     const auto spare_rows = base.count - live;
+
     const auto choose_kind = [&](std::size_t i) {
         if (fifo || i % 10 >= 8)
             return Write::Kind::Replace;
@@ -117,6 +126,7 @@ auto make_trace(const Dataset& base, std::size_t live, std::size_t count, std::s
             return Write::Kind::Edit;
         return Write::Kind::Rewrite;
     };
+
     const auto choose_slot = [&](std::size_t i, Write::Kind kind) {
         if (fifo)
             return i % live;
@@ -124,21 +134,26 @@ auto make_trace(const Dataset& base, std::size_t live, std::size_t count, std::s
             return (i / 32) % hot_count;
         return kind == Write::Kind::Edit ? hot(random) : cold(random);
     };
+
     for (std::size_t i = 0; i < count; ++i) {
         const auto kind = workload == "local" || burst ? Write::Kind::Edit : choose_kind(i);
         const auto slot = choose_slot(i, kind);
         const bool editing = kind == Write::Kind::Edit;
+
         auto current = trace.final_rows.row(slot);
         const auto other = base.row(live + (editing ? slot % spare_rows : i));
         Write write{.kind = kind, .id = trace.final_ids[slot], .replacement = live + i, .values = {}};
         const auto step = burst ? 0.00015f : 0.0005f;
+
         for (std::size_t d = 0; d < dim; ++d)
             write.values[d] = editing ? std::lerp(current[d], other[d], step) : other[d];
+
         if (kind == Write::Kind::Replace)
             trace.final_ids[slot] = write.replacement;
         std::ranges::copy(write.values, current.begin());
         trace.writes.push_back(std::move(write));
     }
+
     return trace;
 }
 
@@ -147,7 +162,9 @@ struct Neo {
         : index(neohnsw::MutableHnswIndex::create(dim,
             {.graph = {}, .concurrent_planning = planning, .cache_row_intervals = cache}).value()),
           fused(replace_in_one_write) {}
+
     void add(ExternalId id, std::span<const float> vector) { index.insert(id, vector).value(); }
+
     auto write(const Write& update) -> bool
     {
         if (update.kind == Write::Kind::Replace) {
@@ -162,16 +179,19 @@ struct Neo {
         }
         return index.upsert(update.id, update.values).value() == neohnsw::UpsertResult::RowOnly;
     }
+
     auto reader(std::size_t ef) const
     {
         return [this, ef, ctx = neohnsw::HnswSearchContext::create(dim).value()]
             (std::span<const float> q) mutable { return index.search(q, k, ctx, {.ef_search = ef}).value(); };
     }
+
     void validate(std::size_t live) const
     {
         if (index.size() != live || index.slot_count() != live || !index.check_invariants())
             throw std::runtime_error("NeoHNSW graph or slot invariant failed");
     }
+
     auto get(ExternalId id) const { return index.get(id).value(); }
     auto cached() const { return index.cached_row_updates(); }
 
@@ -266,6 +286,7 @@ void report(const char* label, std::vector<double>& values)
         return;
     std::ranges::sort(values);
     const auto percentile = [&](std::size_t p) { return values[(values.size() * p - 1) / 100]; };
+
     std::printf("%s n=%zu p50=%.1f us p99=%.1f us\n", label, values.size(), percentile(50), percentile(99));
 }
 
@@ -282,19 +303,23 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     const auto interval = [](std::size_t i, std::size_t rate) {
         return std::chrono::nanoseconds(i * 1'000'000'000u / rate);
     };
+
     Clock::time_point epoch;
     std::barrier launch(readers + 1, [&]() noexcept { epoch = Clock::now(); });
     std::array<std::vector<double>, readers> read_times;
     std::array<std::jthread, readers> workers;
+
     for (std::size_t lane = 0; lane < readers; ++lane) {
         auto search = index.reader(ef);
         workers[lane] = std::jthread([&, lane, search = std::move(search)]() mutable {
             auto& samples = read_times[lane];
             samples.reserve(queries_count / readers + 1);
             launch.arrive_and_wait();
+
             for (auto i = lane; i < queries_count; i += readers) {
                 const auto due = epoch + interval(i, qps);
                 std::this_thread::sleep_until(due);
+
                 auto results = search(queries.row(i % queries.count));
                 if (results.size() != k)
                     std::terminate();
@@ -309,25 +334,32 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
         samples.reserve(trace.writes.size());
     for (auto& samples : write_service)
         samples.reserve(trace.writes.size());
+
     std::size_t fast = 0;
     launch.arrive_and_wait();
     for (std::size_t i = 0; i < trace.writes.size(); ++i) {
         const auto due = epoch + interval(i, wps);
         std::this_thread::sleep_until(due);
+
         const auto& write = trace.writes[i];
         const auto began = Clock::now();
         fast += index.write(write);
         const auto ended = Clock::now();
+
         const auto kind = static_cast<std::size_t>(write.kind);
         write_times[kind].push_back(elapsed(due, ended));
         write_service[kind].push_back(elapsed(began, ended));
     }
+
     for (auto& worker : workers)
         worker.join();
-    std::printf("mixed_s=%.3f row_only=%zu cached=%zu\n", elapsed(epoch, Clock::now()) / 1e6, fast, index.cached());
+    std::printf("mixed_s=%.3f row_only=%zu cached=%zu\n",
+                elapsed(epoch, Clock::now()) / 1e6, fast, index.cached());
+
     std::vector<double> all_reads;
     for (const auto& samples : read_times)
         all_reads.insert(all_reads.end(), samples.begin(), samples.end());
+
     report("search", all_reads);
     report("edit", write_times[0]);
     report("rewrite", write_times[1]);
@@ -337,8 +369,10 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     report("delete+insert service", write_service[2]);
 
     index.validate(live);
+
     auto exact = neohnsw::BruteForceIndex<neohnsw::L2Simd>::create(dim).value();
     auto exact_ctx = neohnsw::SearchContext::create(dim).value();
+
     for (std::size_t i = 0; i < live; ++i) {
         const auto id = trace.final_ids[i];
         const auto expected = trace.final_rows.row(i);
@@ -346,6 +380,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
             throw std::runtime_error("Stored vector differs from the replay oracle");
         exact.add(id, expected).value();
     }
+
     constexpr std::size_t evaluation_queries = 128;
     std::vector<std::vector<neohnsw::SearchResult>> truth;
     for (std::size_t i = 0; i < evaluation_queries; ++i)
@@ -355,10 +390,12 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
     std::ranges::sort(widths);
     const auto duplicate_widths = std::ranges::unique(widths);
     widths.erase(duplicate_widths.begin(), duplicate_widths.end());
+
     for (const auto width : widths) {
         auto search = index.reader(width);
         std::size_t hits = 0;
         std::vector<double> times;
+
         for (std::size_t i = 0; i < evaluation_queries; ++i) {
             const auto start = Clock::now();
             const auto found = search(queries.row(i));
@@ -366,6 +403,7 @@ void replay(auto& index, const Dataset& base, const Dataset& queries, const Trac
             for (const auto& expected : truth[i])
                 hits += std::ranges::find(found, expected.id, &neohnsw::SearchResult::id) != found.end();
         }
+
         std::printf("ef=%zu recall@10=%.4f ", width, static_cast<double>(hits) / (k * evaluation_queries));
         report("checkpoint", times);
     }
@@ -390,6 +428,7 @@ int main(int argc, char** argv) try
                      "LIVE WRITES QPS WPS EF [hot|fifo|local|burst]\n");
         return 1;
     }
+
     const std::filesystem::path directory{argv[1]};
     const std::string_view mode{argv[2]};
     const auto live = number(argv[3]);
@@ -398,6 +437,7 @@ int main(int argc, char** argv) try
     const auto wps = number(argv[6]);
     const auto ef = number(argv[7]);
     const std::string_view workload = argc == 9 ? argv[8] : "hot";
+
     if (workload != "hot" && workload != "fifo" && workload != "local" && workload != "burst")
         throw std::runtime_error("Expected workload hot, fifo, local, or burst");
     if (writes < 10 || writes * qps / wps < 4 || writes * qps / wps > 2'000'000)
@@ -406,8 +446,10 @@ int main(int argc, char** argv) try
     const auto base = load_prefix(directory / "base.bin", 100'000);
     const auto queries = load_prefix(directory / "queries.bin", 512);
     const auto trace = make_trace(base, live, writes, workload);
+
     std::printf("mode=%s workload=%.*s live=%zu writes=%zu offered_qps=%zu offered_wps=%zu ef=%zu\n",
                 argv[2], static_cast<int>(workload.size()), workload.data(), live, writes, qps, wps, ef);
+
     if (mode == "old" || mode == "publish" || mode == "cached" || mode == "neo") {
         Neo index(mode != "old", mode == "cached", mode == "neo");
         replay(index, base, queries, trace, live, qps, wps, ef);
@@ -419,6 +461,7 @@ int main(int argc, char** argv) try
     } else {
         throw std::runtime_error("Unknown mode or optional hnswlib headers are unavailable");
     }
+
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

@@ -25,6 +25,7 @@ inline auto l2_pruning_cutoff(float worst, std::size_t dim) noexcept -> float
 {
     const float steps = static_cast<float>(dim) + 4.0f;
     const float error = steps * std::numeric_limits<float>::epsilon();
+
     if (error >= 1.0f)
         return std::numeric_limits<float>::infinity();
     return (worst + steps * std::numeric_limits<float>::min()) / (1.0f - error);
@@ -64,6 +65,7 @@ public:
 
         auto& ids = internal_to_external_;
         const auto size = ids.size();
+
         if (size == ids.capacity()) {
             const auto max_size = ids.max_size();
             if (size == max_size || !std::in_range<InternalId>(size))
@@ -84,6 +86,7 @@ public:
             assert(*id < size);
             ids[*id] = ext_id;
         }
+
         return {};
     }
 
@@ -101,26 +104,31 @@ public:
 
         auto& heap = ctx.top_k_heap;
         heap.clear();
+
         const auto count = store_.size();
         const auto limit = std::min(k, count);
         if (limit == 0)
             return std::vector<SearchResult>{};
 
         heap.reserve(limit);
+
         const float* q = *prepared;
         const std::size_t padded_dim = store_.padded_dim();
         const auto compute = detail::distance_kernel<Metric>();
         constexpr bool is_l2 = std::same_as<Metric, L2Scalar> || std::same_as<Metric, L2Simd>;
         float cutoff = std::numeric_limits<float>::infinity();
         std::size_t i = 0;
+
         while (i < count) {
             const auto end = i + std::min(VectorStore::vectorsPerPage, count - i);
             const float* row = store_.get(static_cast<InternalId>(i));
+
             for (; i < end; ++i, row += padded_dim) {
                 float distance;
                 if constexpr (is_l2) {
                     if (heap.size() == limit && compute(q, row, padded_dim) > cutoff)
                         continue;
+
                     distance = detail::l2_squared_precise(q, row, padded_dim);
                 } else {
                     distance = compute(q, row, padded_dim);
@@ -130,6 +138,7 @@ public:
                     std::isnan(distance) ? std::numeric_limits<float>::infinity() : distance,
                     static_cast<InternalId>(i),
                 };
+
                 if (heap.size() < limit) {
                     heap.push_back(candidate);
                 } else {
@@ -139,16 +148,19 @@ public:
                     heap.back() = candidate;
                 }
                 std::push_heap(heap.begin(), heap.end());
+
                 if constexpr (is_l2)
                     cutoff = detail::l2_pruning_cutoff(heap.front().distance, padded_dim);
             }
         }
 
         std::sort_heap(heap.begin(), heap.end());
+
         std::vector<SearchResult> results;
         results.reserve(heap.size());
         for (const auto& candidate : heap)
             results.push_back({internal_to_external_[candidate.id], candidate.distance});
+
         return results;
     }
 

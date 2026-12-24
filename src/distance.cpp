@@ -12,8 +12,10 @@ auto l2_squared_scalar(const float* a, const float* b, std::size_t dim) noexcept
 auto detail::l2_squared_precise(const float* a, const float* b, std::size_t dim) noexcept -> float
 {
     const auto distance = l2_sum<double>({a, dim}, b);
+
     return distance > std::numeric_limits<float>::max()
-        ? std::numeric_limits<float>::infinity() : static_cast<float>(distance);
+        ? std::numeric_limits<float>::infinity()
+        : static_cast<float>(distance);
 }
 
 namespace detail {

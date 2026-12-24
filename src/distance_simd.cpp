@@ -13,6 +13,7 @@ auto l2_squared_native(const float* a, const float* b, std::size_t padded_dim) n
 {
     using Block = simd::fixed_size_simd<float, simdFloatAlign>;
     static_assert(cacheLineBytes % simd::memory_alignment_v<Block> == 0);
+
     assert(padded_dim % Block::size() == 0);
     if (padded_dim == 0)
         return 0.0f;
@@ -21,12 +22,14 @@ auto l2_squared_native(const float* a, const float* b, std::size_t padded_dim) n
     assert(b != nullptr && reinterpret_cast<std::uintptr_t>(b) % cacheLineBytes == 0);
 
     Block sums{0.0f};
+
     for (std::size_t i = 0; i < padded_dim; i += Block::size()) {
         const Block left(a + i, simd::vector_aligned);
         const Block right(b + i, simd::vector_aligned);
         const auto difference = left - right;
         sums = simd::fma(difference, difference, sums);
     }
+
     return simd::reduce(sums);
 }
 

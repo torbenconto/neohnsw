@@ -16,6 +16,7 @@ auto HnswSearchContext::create(std::size_t dim) -> std::expected<HnswSearchConte
     auto query = SearchContext::create(dim);
     if (!query)
         return std::unexpected(query.error());
+
     return HnswSearchContext{std::move(*query)};
 }
 
@@ -25,10 +26,12 @@ void HnswSearchContext::begin_layer(std::size_t count)
 {
     if (visited_.size() < count)
         visited_.resize(count);
+
     if (++visit_epoch_ == 0) {
         std::ranges::fill(visited_, 0);
         ++visit_epoch_;
     }
+
     frontier_.clear();
     best_.clear();
 }
@@ -56,8 +59,11 @@ auto HnswIndex::create(std::size_t dim, HnswOptions options)
 }
 
 HnswIndex::HnswIndex(VectorStore&& store, HnswSearchContext&& construction, HnswOptions options) noexcept
-    : store_(std::move(store)), construction_(std::move(construction)), options_(options),
-      random_(options.seed), kernel_(L2Simd::kernel())
+    : store_(std::move(store)),
+      construction_(std::move(construction)),
+      options_(options),
+      random_(options.seed),
+      kernel_(L2Simd::kernel())
 {
 }
 
@@ -69,16 +75,19 @@ auto HnswIndex::score(const float* a, const float* b) const noexcept -> float
 void HnswIndex::find_outgoing_links(Node& node, const float* row, std::size_t first_layer)
 {
     const auto ef = std::min(options_.ef_construction, size());
+
     const auto links = [&](InternalId id, std::size_t layer) { return std::span{nodes_[id].layers[layer]}; };
     const auto measure = [&](InternalId id) { return score(row, store_.get(id)); };
     const auto vector_at = [&](InternalId id) { return store_.get(id); };
     const auto metric = [&](const float* a, const float* b) { return score(a, b); };
+
     const auto top = nodes_[entry_].layers.size() - 1;
     auto entry = HnswTraversal::descend({measure(entry_), entry_}, top, first_layer, links, measure);
     for (auto layer = first_layer;; --layer) {
         auto& best = HnswTraversal::search_layer(entry, layer, ef, size(), construction_, links, measure);
         std::sort_heap(best.begin(), best.end());
         entry = best.front();
+
         HnswTraversal::select_neighbors(best, options_.m, node.layers[layer], vector_at, metric);
         if (layer == 0)
             break;
@@ -94,6 +103,7 @@ void HnswIndex::reserve_backlinks(const Node& node)
 {
     for (std::size_t layer = 0; layer < node.layers.size(); ++layer) {
         const auto limit = degree_limit(layer);
+
         for (const auto neighbor : node.layers[layer]) {
             auto& links = nodes_[neighbor].layers[layer];
             if (links.size() == limit) {
@@ -110,6 +120,7 @@ void HnswIndex::add_backlinks(InternalId new_id)
 {
     const auto row = [&](InternalId id) { return store_.get(id); };
     const auto metric = [&](const float* a, const float* b) { return score(a, b); };
+
     const auto& layers = nodes_[new_id].layers;
     for (std::size_t layer = 0; layer < layers.size(); ++layer) {
         const auto limit = degree_limit(layer);
@@ -144,6 +155,7 @@ auto HnswIndex::insert(ExternalId id, std::span<const float> vector)
     // Reserve before appending the vector so backlink edits can commit without allocating.
     reserve_backlinks(node);
     detail::reserve_extra(nodes_, 1);
+
     const auto id_entry = ids_.insert(id).first;
     try {
         const auto appended = store_.append(vector);
@@ -151,6 +163,7 @@ auto HnswIndex::insert(ExternalId id, std::span<const float> vector)
             ids_.erase(id_entry);
             return std::unexpected(appended.error());
         }
+
         assert(*appended == new_id);
     } catch (...) {
         ids_.erase(id_entry);
@@ -159,8 +172,10 @@ auto HnswIndex::insert(ExternalId id, std::span<const float> vector)
 
     nodes_.push_back(std::move(node));
     add_backlinks(new_id);
+
     if (new_id == 0 || level > top)
         entry_ = new_id;
+
     return {};
 }
 
@@ -170,21 +185,26 @@ auto HnswIndex::search(std::span<const float> query, std::size_t k, HnswSearchCo
 {
     if (const auto valid = HnswTraversal::validate_search(query.size(), dim(), ctx, options); !valid)
         return std::unexpected(valid.error());
+
     const auto prepared = ctx.query_.prepare_query(query);
     if (!prepared)
         return std::unexpected(prepared.error());
     if (!detail::finite_vector(query))
         return std::unexpected(IndexError::InvalidVectorError);
+
     if (k == 0 || nodes_.empty())
         return std::vector<SearchResult>{};
 
     const auto links = [&](InternalId id, std::size_t layer) { return std::span{nodes_[id].layers[layer]}; };
     const auto measure = [&](InternalId id) { return score(*prepared, store_.get(id)); };
     const auto external_id = [&](InternalId id) { return nodes_[id].external_id; };
+
     const auto top = nodes_[entry_].layers.size() - 1;
     const auto start = HnswTraversal::descend({measure(entry_), entry_}, top, 0, links, measure);
+
     const auto ef = std::min(std::max(k, options.ef_search), size());
     auto& candidates = HnswTraversal::search_layer(start, 0, ef, size(), ctx, links, measure);
+
     return HnswTraversal::nearest_results(candidates, k, external_id, std::less{});
 }
 

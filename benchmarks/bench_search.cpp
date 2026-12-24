@@ -23,22 +23,26 @@ auto time_search(const Dataset& queries, const auto& search) -> Timing
 {
     const auto run = [&] {
         neohnsw::ExternalId checksum = 0;
+
         for (std::size_t i = 0; i < queries.count; ++i) {
             const auto results = search(queries.row(i));
             for (const auto& result : results)
                 checksum += result.id;
         }
+
         return checksum;
     };
 
     auto checksum = run();
     std::array<double, 5> times{};
+
     for (auto& ns : times) {
         const auto start = std::chrono::steady_clock::now();
         checksum += run();
         const auto elapsed = std::chrono::steady_clock::now() - start;
         ns = std::chrono::duration<double, std::nano>(elapsed).count() / static_cast<double>(queries.count);
     }
+
     std::ranges::sort(times);
     return {times[times.size() / 2], checksum};
 }
@@ -48,11 +52,13 @@ void measure(const char* name, const Dataset& base, const Dataset& queries)
 {
     auto index = neohnsw::BruteForceIndex<Metric>::create(base.dim).value();
     auto ctx = neohnsw::SearchContext::create(base.dim).value();
+
     for (std::size_t i = 0; i < base.count; ++i)
         index.add(i, base.row(i)).value();
 
     const auto timing = time_search(queries, [&](auto query) { return index.search(query, k, ctx).value(); });
     const auto ns_per_row = timing.ns_per_query / static_cast<double>(base.count);
+
     std::printf("%-6s dim=%3zu  %7.2f ns/row  checksum=%llu\n",
                 name, base.dim, ns_per_row, static_cast<unsigned long long>(timing.checksum));
 }
@@ -64,8 +70,10 @@ void measure_hnsw(const Dataset& base, const Dataset& queries,
     const auto start = std::chrono::steady_clock::now();
     auto index = neohnsw::HnswIndex::create(base.dim, options).value();
     auto ctx = neohnsw::HnswSearchContext::create(base.dim).value();
+
     for (std::size_t i = 0; i < base.count; ++i)
         index.insert(i, base.row(i)).value();
+
     const auto build_time = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
     std::printf("hnsw   M=%zu ef_construction=%zu seed=%u  build=%.3f s\n",
                 options.m, options.ef_construction, options.seed, build_time.count());
@@ -73,12 +81,14 @@ void measure_hnsw(const Dataset& base, const Dataset& queries,
     for (const std::size_t ef : {16u, 32u, 64u, 128u}) {
         const auto search = [&](auto query) { return index.search(query, k, ctx, {.ef_search = ef}).value(); };
         const auto timing = time_search(queries, search);
+
         std::size_t hits = 0;
         for (std::size_t i = 0; i < queries.count; ++i) {
             const auto results = search(queries.row(i));
             for (const auto id : truth.row(i).first(k))
                 hits += std::ranges::find(results, id, &neohnsw::SearchResult::id) != results.end();
         }
+
         const auto recall = static_cast<double>(hits) / static_cast<double>(queries.count * k);
         std::printf("       ef_search=%3zu  %7.2f us/query  recall@10=%.3f  checksum=%llu\n",
                     ef, timing.ns_per_query / 1000.0, recall, static_cast<unsigned long long>(timing.checksum));
@@ -96,12 +106,14 @@ void synthetic(std::size_t dim)
 {
     std::mt19937 rng{42};
     std::uniform_real_distribution<float> value{-1.0f, 1.0f};
+
     const auto generate = [&](std::size_t count) {
         Dataset data{dim, count, {}};
         data.data.resize(count * dim);
         std::ranges::generate(data.data, [&] { return value(rng); });
         return data;
     };
+
     const auto base = generate(32'768);
     compare(base, generate(32));
 }
@@ -125,6 +137,7 @@ int main(int argc, char** argv)
     const auto base = neohnsw::load_xvecs<float>((dir / "siftsmall_base.fvecs").string());
     const auto queries = neohnsw::load_xvecs<float>((dir / "siftsmall_query.fvecs").string());
     const auto truth = neohnsw::load_xvecs<std::int32_t>((dir / "siftsmall_groundtruth.ivecs").string());
+
     if (!base || !queries || !truth || base->dim != 128 || queries->dim != 128 ||
         base->count != 10'000 || queries->count != 100 || truth->count != queries->count || truth->dim < k) {
         std::fprintf(stderr, "Missing or invalid SIFTsmall data in %s\n", argv[1]);

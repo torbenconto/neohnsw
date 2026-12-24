@@ -33,6 +33,7 @@ constexpr auto pad_dimension(std::size_t dim) -> std::size_t
 {
     if (dim > std::numeric_limits<std::size_t>::max() - (simdFloatAlign - 1))
         throw std::bad_array_new_length{};
+
     return (dim + (simdFloatAlign - 1)) & ~(simdFloatAlign - 1);
 }
 
@@ -67,6 +68,7 @@ inline auto make_aligned_floats(std::size_t count) -> AlignedFloatPtr
 {
     if (count > maxFloatCount)
         throw std::bad_array_new_length{};
+
     auto* raw = static_cast<float*>(
         ::operator new[](count * sizeof(float), std::align_val_t{cacheLineBytes}));
     return AlignedFloatPtr{raw};

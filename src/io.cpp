@@ -24,6 +24,7 @@ auto read_xvecs(std::istream& input, std::size_t file_size, std::size_t max_rows
 
     const auto payload_size = dim * sizeof(T);
     const auto record_size = sizeof(raw_dim) + payload_size;
+
     if (file_size % record_size != 0 || !std::in_range<std::streamsize>(payload_size))
         return std::unexpected(IOError::MalformedFileError);
 
@@ -31,16 +32,19 @@ auto read_xvecs(std::istream& input, std::size_t file_size, std::size_t max_rows
     const auto count = max_rows == 0 ? rows : std::min(rows, max_rows);
 
     VectorDataset<T> dataset{dim, count, std::vector<T>(count * dim)};
+
     for (std::size_t i = 0; i < count; ++i) {
         if (i != 0) {
             std::int32_t row_dim{};
             if (!input.read(reinterpret_cast<char*>(&row_dim), sizeof(row_dim)) || row_dim != raw_dim)
                 return std::unexpected(IOError::MalformedFileError);
         }
+
         auto* row = reinterpret_cast<char*>(dataset.row(i).data());
         if (!input.read(row, static_cast<std::streamsize>(payload_size)))
             return std::unexpected(IOError::MalformedFileError);
     }
+
     return dataset;
 }
 
@@ -62,6 +66,7 @@ auto load_xvecs(std::string_view path, std::size_t max_rows) -> std::expected<Ve
 
 template auto load_xvecs<float>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<float>, IOError>;
+
 template auto load_xvecs<std::int32_t>(std::string_view, std::size_t)
     -> std::expected<VectorDataset<std::int32_t>, IOError>;
 

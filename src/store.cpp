@@ -34,8 +34,10 @@ auto VectorStore::append(std::span<const float> vec) -> std::expected<InternalId
         double squared_norm = 0.0;
         for (const double value : vec)
             squared_norm += value * value;
+
         if (squared_norm == 0.0 || !std::isfinite(squared_norm))
             return std::unexpected(IndexError::InvalidVectorError);
+
         inverse_norm = 1.0 / std::sqrt(squared_norm);
     }
 
@@ -75,13 +77,18 @@ void VectorStore::overwrite(InternalId id, std::span<const float> vec) noexcept
 }
 
 VectorStore::VectorStore(std::size_t dim, bool normalize) noexcept
-    : dim_(dim), padded_dim_(pad_dimension(dim)), count_(0), normalize_(normalize)
+    : dim_(dim),
+      padded_dim_(pad_dimension(dim)),
+      count_(0),
+      normalize_(normalize)
 {
 }
 
 VectorStore::VectorStore(VectorStore&& other) noexcept
-    : dim_(other.dim_), padded_dim_(other.padded_dim_),
-      count_(std::exchange(other.count_, 0)), normalize_(other.normalize_),
+    : dim_(other.dim_),
+      padded_dim_(other.padded_dim_),
+      count_(std::exchange(other.count_, 0)),
+      normalize_(other.normalize_),
       pages_(std::exchange(other.pages_, {}))
 {
 }
@@ -95,23 +102,28 @@ auto VectorStore::operator=(VectorStore&& other) noexcept -> VectorStore&
         normalize_ = other.normalize_;
         pages_ = std::exchange(other.pages_, {});
     }
+
     return *this;
 }
 
 auto SearchContext::create(std::size_t dim) -> std::expected<SearchContext, IndexError>
 {
     constexpr auto max_dim = maxFloatCount - maxFloatCount % simdFloatAlign;
+
     if (dim == 0 || dim > max_dim)
         return std::unexpected(IndexError::InvalidDimensionError);
 
     const auto padded_dim = pad_dimension(dim);
     auto padded_query = make_aligned_floats(padded_dim);
     std::fill_n(padded_query.get(), padded_dim, 0.0f);
+
     return SearchContext{dim, padded_dim, std::move(padded_query)};
 }
 
 SearchContext::SearchContext(std::size_t dim, std::size_t padded_dim, AlignedFloatPtr padded_query) noexcept
-    : dim_(dim), padded_dim_(padded_dim), padded_query_(std::move(padded_query))
+    : dim_(dim),
+      padded_dim_(padded_dim),
+      padded_query_(std::move(padded_query))
 {
 }
 

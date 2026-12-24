@@ -38,12 +38,14 @@ private:
     friend struct detail::HnswTraversal;
 
     explicit HnswSearchContext(SearchContext&& query) noexcept;
+
     void begin_layer(std::size_t count);
     auto mark_visited(InternalId id) noexcept -> bool;
 
     SearchContext query_;
     std::vector<std::uint32_t> visited_;
     std::uint32_t visit_epoch_ = 0;
+
     std::vector<Candidate> frontier_;
     std::vector<Candidate> best_;
 };
@@ -75,6 +77,7 @@ private:
     HnswIndex(VectorStore&& store, HnswSearchContext&& construction, HnswOptions options) noexcept;
 
     [[nodiscard]] auto score(const float* a, const float* b) const noexcept -> float;
+
     void find_outgoing_links(Node& node, const float* row, std::size_t first_layer);
     void reserve_backlinks(const Node& node);
     void add_backlinks(InternalId new_id);
@@ -85,6 +88,7 @@ private:
     HnswOptions options_;
     std::mt19937 random_;
     decltype(&l2_squared_simd) kernel_;
+
     std::vector<Node> nodes_;
     std::unordered_set<ExternalId> ids_;
     InternalId entry_ = 0;

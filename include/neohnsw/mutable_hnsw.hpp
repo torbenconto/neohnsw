@@ -29,13 +29,16 @@ public:
     auto operator=(MutableHnswIndex&&) noexcept -> MutableHnswIndex&;
     ~MutableHnswIndex();
 
-    [[nodiscard]] auto insert(ExternalId id, std::span<const float> vector) -> std::expected<void, IndexError>;
+    [[nodiscard]] auto insert(ExternalId id, std::span<const float> vector)
+        -> std::expected<void, IndexError>;
     [[nodiscard]] auto get(ExternalId id) const -> std::expected<std::vector<float>, IndexError>;
     [[nodiscard]] auto upsert(ExternalId id, std::span<const float> vector)
         -> std::expected<UpsertResult, IndexError>;
+
     // Atomically retire an existing ID and insert its replacement using the same slot.
     [[nodiscard]] auto replace(ExternalId old_id, ExternalId new_id, std::span<const float> vector)
         -> std::expected<void, IndexError>;
+
     [[nodiscard]] auto erase(ExternalId id) -> bool;
 
     // A search sees one committed state. Give each concurrent reader its own context.
@@ -53,7 +56,9 @@ public:
 
 private:
     struct State;
+
     explicit MutableHnswIndex(std::unique_ptr<State> state) noexcept;
+
     std::unique_ptr<State> state_;
 };
 
